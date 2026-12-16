@@ -11,6 +11,7 @@ import { particleFacts, type ParticleFacts } from '../game/particle-classify'
 import { modelAttachmentBones, modelBoneNames, withAttachments } from '../game/model-attachments'
 import { mergedModel } from '../game/model-merge'
 import { withBodygroups, withoutMeshes } from '../game/model-bodygroups'
+import { withoutCloth } from '../game/model-cloth'
 import { withSkin } from '../game/model-skin'
 import { numberedAs } from '../game/model-sequences'
 import { compiledPathFor } from '../catalog/build'
@@ -663,6 +664,8 @@ export class PackInstaller {
           bodygroups: Map<string, number>
           /** Draw nothing at this stock slot path (item already merged into the hero body). */
           hideModel: boolean
+          /** Remove cloth simulation from the written model (bones then stay on their parents). */
+          stripCloth: boolean
           /** Number the model's sequences as the stock model at this path (Io's arcana body). */
           renumberSequences: boolean
         }
@@ -670,7 +673,7 @@ export class PackInstaller {
         const ensurePlanned = (target: string, source: string, kind: PlannedEntry['kind']): PlannedEntry => {
           const existing = planned.get(target)
           if (existing) return existing
-          const made: PlannedEntry = { source, kind, inject: [], children: [], strip: [], attachCopies: [], needsSurface: false, mergeModels: [], skin: 0, bodygroups: new Map(), hideModel: false, renumberSequences: false }
+          const made: PlannedEntry = { source, kind, inject: [], children: [], strip: [], attachCopies: [], needsSurface: false, mergeModels: [], skin: 0, bodygroups: new Map(), hideModel: false, stripCloth: false, renumberSequences: false }
           planned.set(target, made)
           return made
         }
@@ -701,6 +704,7 @@ export class PackInstaller {
             if (!entry.bodygroups.has(group)) entry.bodygroups.set(group, rule.value)
           }
           if (file.hideModel) entry.hideModel = true
+          if (file.stripCloth) entry.stripCloth = true
           if (file.renumberSequences) entry.renumberSequences = true
         }
         const factsCache = new Map<string, ParticleFacts>()
@@ -892,6 +896,9 @@ export class PackInstaller {
                 return /_c$/i.test(s) ? `${frozenRef}_c` : frozenRef
               })
             }
+          }
+          if (entry.kind === 'model' && entry.stripCloth) {
+            try { bytes = withoutCloth(bytes) } catch { /* модель без читаемого PHYS остаётся как есть */ }
           }
           if (entry.kind === 'model' && entry.renumberSequences) {
             const plain = archive.read(target)

@@ -8,6 +8,7 @@ import { numberedAs } from '../src/main/game/model-sequences'
 import { withBodygroups, withoutMeshes } from '../src/main/game/model-bodygroups'
 import { modelSkinMaterials, withSkin } from '../src/main/game/model-skin'
 import { addParticleChildren } from '../src/main/game/model-particles'
+import { withoutCloth, hasCloth } from '../src/main/game/model-cloth'
 import { numberOf, readKv3 } from '../src/main/game/kv3'
 import { references, resourceBlock } from '../src/main/game/resource'
 
@@ -161,6 +162,17 @@ describe.skipIf(!fs.existsSync(STOCK))('эффекты предметов на �
         }
       })
     }
+  })
+
+  it('Heaven-Piercing Pauldrons: симуляция ткани снимается (m_pFeModel → null), PHYS остаётся читаемым', () => {
+    const armor = read('models/items/invoker/immortal_armor/immortal_armor.vmdl_c')
+    expect(hasCloth(armor)).toBe(true)
+    const clean = withoutCloth(armor)
+    expect(hasCloth(clean)).toBe(false)
+    const kv = readKv3(resourceBlock(clean, 'PHYS').data)
+    const root = kv.root.kind === 'object' ? kv.root : null
+    expect(root?.members.get('m_pFeModel')?.kind).toBe('other')
+    expect(hasCloth(withoutCloth(clean))).toBe(false)
   })
 
   it('эмблема атаки добавляется к Windranger чистой дочерней строкой без чужого m_bEndCap', () => {

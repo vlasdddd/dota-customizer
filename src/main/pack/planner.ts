@@ -34,6 +34,8 @@ export interface PlannedFile {
   bodygroups?: BodygroupRule[]
   /** спрятать стоковую модель слота (без мешей), т.к. модель предмета влита в тело героя */
   hideModel?: boolean
+  /** снять симуляцию ткани (m_pFeModel), чтобы кости воротника/плаща не растягивались при беге */
+  stripCloth?: boolean
   /** перенумеровать последовательности под стоковую модель-цель (тело Io) */
   renumberSequences?: boolean
 }
@@ -314,6 +316,7 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         into.bodygroups = [...(into.bodygroups || []), ...from.bodygroups.filter((b) => !into.bodygroups?.some((x) => x.model === b.model && x.group === b.group && x.value === b.value))]
       }
       if (from.hideModel) into.hideModel = true
+      if (from.stripCloth) into.stripCloth = true
       if (from.renumberSequences) into.renumberSequences = true
     }
     const uniqueOperations = new Map<string, SupportOperation>()
@@ -356,6 +359,7 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
           existing.bodygroups = [...op.bodygroups, ...(existing.bodygroups || []).filter((b) => !op.bodygroups!.some((x) => x.model === b.model && x.group === b.group))]
         }
         if (op.hideModel) existing.hideModel = true
+        if (op.stripCloth) existing.stripCloth = true
         if (op.renumberSequences) existing.renumberSequences = true
       } else if (existingSelfCopy && opSelfCopy) {
         absorb(existing, op)
@@ -418,6 +422,7 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
           existing.bodygroups = [...(existing.bodygroups || []), ...op.bodygroups.filter((b) => !existing.bodygroups?.some((x) => x.model === b.model && x.group === b.group && x.value === b.value))]
         }
         if (op.hideModel) existing.hideModel = true
+        if (op.stripCloth) existing.stripCloth = true
         if (op.renumberSequences) existing.renumberSequences = true
         continue
       }
@@ -433,6 +438,7 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         ...(op.skin && op.skin > 0 ? { skin: op.skin } : {}),
         ...(op.bodygroups?.length ? { bodygroups: [...op.bodygroups] } : {}),
         ...(op.hideModel ? { hideModel: true } : {}),
+        ...(op.stripCloth ? { stripCloth: true } : {}),
         ...(op.renumberSequences ? { renumberSequences: true } : {})
       }
       seen.set(op.target, file)

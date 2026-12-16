@@ -90,6 +90,15 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     expect(body?.injectParticles).toContain('particles/econ/items/windrunner/mh_windranger_zinogre/wr_zinogre_rainbow_shoulder_ambient.vpcf')
   })
 
+  it('Heaven-Piercing Pauldrons: в плане модель плеча идёт без симуляции ткани', () => {
+    const plan = planPack([heroConfig('invoker', 'Invoker', 'shoulder', '5156', 'Heaven-Piercing Pauldrons')], data, archive)
+    expect(plan.errors).toEqual([])
+    const shoulder = plan.files.find((f) => f.target === 'models/heroes/invoker/invoker_shoulder.vmdl_c')
+    expect(shoulder?.source).toBe('models/items/invoker/immortal_armor/immortal_armor.vmdl_c')
+    expect(shoulder?.stripCloth).toBe(true)
+    expect(shoulder?.injectParticles).toContain('particles/econ/items/invoker/immortal_armor/invoker_armor_ambient.vpcf')
+  })
+
   it('Lina: аркана Fiery Soul кладёт skin 1 на тело героя, а не только на причёску', () => {
     const plan = planPack([heroConfig('lina', 'Lina', 'head', '4794', 'Fiery Soul of the Slayer')], data, archive)
     const body = plan.files.find((f) => f.target === 'models/heroes/lina/lina.vmdl_c')

@@ -933,6 +933,8 @@ export interface SupportOperation {
   bodygroups?: BodygroupRule[]
   /** заменить модель-цель на стоковую без мешей (модель предмета уже влита в тело героя) */
   hideModel?: boolean
+  /** снять симуляцию ткани (m_pFeModel): иначе кости воротника/плаща растягиваются при беге */
+  stripCloth?: boolean
   /** перенумеровать последовательности модели под стоковую модель-цель (например, тело Io) */
   renumberSequences?: boolean
 }
@@ -1079,6 +1081,15 @@ export function evaluateHeroItemSupport(
         } else missing++
       }
     } else missing++
+  }
+
+  // 1c. Heaven-Piercing Pauldrons (5156): модель несёт симуляцию ткани из 21 узла
+  // (HeavenPiercingPauldronsCollar/Cape). Под стоковым путём плеча её кости растягиваются
+  // при беге героя, поэтому снимаем m_pFeModel — воротник/плащ висят на костях неподвижно.
+  if (item.id === '5156') {
+    for (const op of primaryOps) {
+      if (op.kind === 'model') op.stripCloth = true
+    }
   }
 
   // 2. Персона: модель персоны из файла героя (или entity_model) заменяет базовую модель героя.
