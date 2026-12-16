@@ -1,7 +1,7 @@
 import { CATEGORY_BY_ID } from '../../shared/categories'
 import type { CategoryId, PackConfig, SupportLevel } from '../../shared/types'
 import { baseSlotKey, compiledPathFor, evaluateCategoryItemSupport, evaluateHeroItemSupport, type SupportOperation } from '../catalog/build'
-import type { CatalogData } from '../catalog/types'
+import type { BodygroupRule, CatalogData } from '../catalog/types'
 import type { VpkArchive } from '../game/vpk'
 import type { SoundSwap, VoiceCue } from '../game/item-sounds'
 
@@ -19,19 +19,54 @@ export interface ConfigPlan {
 export interface PlannedFile {
   target: string
   source: string
-  kind: 'model' | 'particle' | 'image'
+  kind: 'model' | 'particle' | 'image' | 'snapshot'
   configId: string
   configTitle: string
   /** частицы particle_create для прикрепления к модели (particle_cfg_list) */
   injectParticles?: string[]
   /** модификаторы activity, снимаемые с анимаций модели (ANIM/ASEQ) */
   stripActivities?: string[]
-  /** модели предметов из слотов без стоковой модели, вливаемые в модель-цель */
+  /** модели, вливаемые в модель-цель (доп. модели предмета, слоты без стоковой модели) */
   mergeModels?: string[]
+  /** выбранный набор материалов записываемой модели (model_skin) */
+  skin?: number
+  /** правила видимости частей записываемой модели (bodygroup_visibility) */
+  bodygroups?: BodygroupRule[]
   /** спрятать стоковую модель слота (без мешей), т.к. модель предмета влита в тело героя */
   hideModel?: boolean
   /** перенумеровать последовательности под стоковую модель-цель (тело Io) */
   renumberSequences?: boolean
+}
+
+/** Применяет правила bodygroup_visibility к операциям, записывающим нужную модель. */
+function attachBodygroups(
+  operations: SupportOperation[],
+  rules: BodygroupRule[],
+  heroModel: string | null,
+  archive: VpkArchive
+): void {
+  const heroTarget = heroModel ? compiledPathFor(heroModel) : null
+  for (const rule of rules) {
+    const target = compiledPathFor(rule.model)
+    if (!target) continue
+    const matching = operations.filter((op) => op.kind === 'model' && (op.target === target || op.source === target))
+    if (matching.length > 0) {
+      for (const op of matching) {
+        if (!op.bodygroups?.some((b) => b.model === rule.model && b.group === rule.group && b.value === rule.value)) {
+          op.bodygroups = [...(op.bodygroups || []), rule]
+        }
+      }
+      continue
+    }
+    if (heroTarget && target === heroTarget && archive.has(target)) {
+      const existing = operations.find((op) => op.kind === 'model' && op.target === heroTarget)
+      if (existing) {
+        existing.bodygroups = [...(existing.bodygroups || []), rule]
+      } else {
+        operations.push({ target: target, source: target, kind: 'model', bodygroups: [rule] })
+      }
+    }
+  }
 }
 
 export interface PackPlan {
@@ -69,7 +104,8 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
       if (!item) continue
       if (config.category === 'attack-effects') {
         for (const particle of item.apply.particleCreate || []) {
-          if (!emblemParticles.includes(particle)) emblemParticles.push(particle)
+          if (particle.asset) continue
+          if (!emblemParticles.includes(particle.path)) emblemParticles.push(particle.path)
         }
         for (const attack of item.apply.attackEffects || []) {
           if (!emblemAttackParticles.includes(attack)) emblemAttackParticles.push(attack)
@@ -192,6 +228,8 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
           for (const [target, source] of mapped) heroOperations.push({ target, source, kind: 'model' })
         }
       }
+      const bodygroupRules = config.selections.flatMap((sel) => data.items[sel.itemId]?.apply.bodygroups || [])
+      if (bodygroupRules.length > 0) attachBodygroups(heroOperations, bodygroupRules, hero.model, archive)
       operations.push(...heroOperations)
     } else {
       if (config.category === 'terrains') {
@@ -241,6 +279,8 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
           warnings.push(`${item.name}: ${ev.notes.join('; ')}`)
         }
       }
+      const categoryBodygroups = config.selections.flatMap((sel) => data.items[sel.itemId]?.apply.bodygroups || [])
+      if (categoryBodygroups.length > 0) attachBodygroups(operations, categoryBodygroups, null, archive)
     }
 
     if (operations.length === 0) {
@@ -269,6 +309,10 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
       if (from.mergeModels?.length) {
         into.mergeModels = [...new Set([...(into.mergeModels || []), ...from.mergeModels])]
       }
+      if (from.skin && from.skin > 0 && !(into.skin && into.skin > 0)) into.skin = from.skin
+      if (from.bodygroups?.length) {
+        into.bodygroups = [...(into.bodygroups || []), ...from.bodygroups.filter((b) => !into.bodygroups?.some((x) => x.model === b.model && x.group === b.group && x.value === b.value))]
+      }
       if (from.hideModel) into.hideModel = true
       if (from.renumberSequences) into.renumberSequences = true
     }
@@ -281,6 +325,8 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
       }
       const existingBaseMerge = existing.source === existing.target && !!existing.mergeModels?.length
       const opBaseMerge = op.source === op.target && !!op.mergeModels?.length
+      const existingSelfCopy = existing.source === existing.target && !existingBaseMerge
+      const opSelfCopy = op.source === op.target && !opBaseMerge
       if (existing.source === op.source) {
         absorb(existing, op)
       } else if (existingBaseMerge && !opBaseMerge) {
@@ -290,6 +336,30 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         absorb(existing, op)
       } else if (opBaseMerge && !existingBaseMerge) {
         absorb(existing, op)
+      } else if (existingSelfCopy && !opSelfCopy) {
+        // Копия стокового тела (skin/bodygroup/ambient-эффект) не должна перекрывать
+        // полноценную замену тела арканой или персоной: замену берём как основу,
+        // а накопленные skin/bodygroup/эффекты сохраняем.
+        existing.source = op.source
+        existing.kind = op.kind
+        if (op.injectParticles?.length) {
+          existing.injectParticles = [...new Set([...op.injectParticles, ...(existing.injectParticles || [])])]
+        }
+        if (op.stripActivities?.length) {
+          existing.stripActivities = [...new Set([...op.stripActivities, ...(existing.stripActivities || [])])]
+        }
+        if (op.mergeModels?.length) {
+          existing.mergeModels = [...new Set([...op.mergeModels, ...(existing.mergeModels || [])])]
+        }
+        if (op.skin && op.skin > 0) existing.skin = op.skin
+        if (op.bodygroups?.length) {
+          existing.bodygroups = [...op.bodygroups, ...(existing.bodygroups || []).filter((b) => !op.bodygroups!.some((x) => x.model === b.model && x.group === b.group))]
+        }
+        if (op.hideModel) existing.hideModel = true
+        if (op.renumberSequences) existing.renumberSequences = true
+      } else if (existingSelfCopy && opSelfCopy) {
+        absorb(existing, op)
+        if (op.skin && op.skin > 0 && !(existing.skin && existing.skin > 0)) existing.skin = op.skin
       }
     }
     const finalOperations = [...uniqueOperations.values()]
@@ -343,6 +413,10 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         if (op.mergeModels?.length) {
           existing.mergeModels = [...new Set([...(existing.mergeModels || []), ...op.mergeModels])]
         }
+        if (op.skin && op.skin > 0 && !(existing.skin && existing.skin > 0)) existing.skin = op.skin
+        if (op.bodygroups?.length) {
+          existing.bodygroups = [...(existing.bodygroups || []), ...op.bodygroups.filter((b) => !existing.bodygroups?.some((x) => x.model === b.model && x.group === b.group && x.value === b.value))]
+        }
         if (op.hideModel) existing.hideModel = true
         if (op.renumberSequences) existing.renumberSequences = true
         continue
@@ -356,6 +430,8 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         ...(op.injectParticles?.length ? { injectParticles: [...op.injectParticles] } : {}),
         ...(op.stripActivities?.length ? { stripActivities: [...op.stripActivities] } : {}),
         ...(op.mergeModels?.length ? { mergeModels: [...op.mergeModels] } : {}),
+        ...(op.skin && op.skin > 0 ? { skin: op.skin } : {}),
+        ...(op.bodygroups?.length ? { bodygroups: [...op.bodygroups] } : {}),
         ...(op.hideModel ? { hideModel: true } : {}),
         ...(op.renumberSequences ? { renumberSequences: true } : {})
       }

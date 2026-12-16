@@ -1,16 +1,19 @@
 import { parseKV1, kvObject, kvString, type KVObject, type KVValue } from '../game/kv1'
 import { Localization, parseLocalization } from '../game/loc'
 import type { VpkArchive } from '../game/vpk'
+import { modelSkinMaterials } from '../game/model-skin'
 import { CATEGORY_BY_ID } from '../../shared/categories'
 import { ATTR_LABELS, RARITY_LABELS } from '../../shared/categories'
 import type { Attr, CategoryId, CategoryMeta, ItemSummary, HeroSummary } from '../../shared/types'
 import { itemImageUrl, heroImageUrl, heroIconUrl } from '../../shared/categories'
 import type {
+  BodygroupRule,
   CatalogCategoryData,
   CatalogData,
   CatalogHero,
   CatalogItem,
   CatalogSlot,
+  CreatedParticle,
   EntitySwap,
   ItemApplySource,
   ParticleSwap
@@ -237,7 +240,7 @@ function extractApply(raw: KVObject): ItemApplySource {
 
   const particles: ParticleSwap[] = []
   const particleCombined: ParticleSwap[] = []
-  const particleCreate: string[] = []
+  const particleCreate: CreatedParticle[] = []
   const attackEffects: string[] = []
   const sounds: ParticleSwap[] = []
   const responseCriteria: Array<{ key: string; value: string }> = []
@@ -245,6 +248,10 @@ function extractApply(raw: KVObject): ItemApplySource {
   const activities: string[] = []
   const entitySwaps: EntitySwap[] = []
   const pathSwaps: ParticleSwap[] = []
+  const snapshots: ParticleSwap[] = []
+  const bodygroups: BodygroupRule[] = []
+  const additionalModels: string[] = []
+  let skin = 0
   let summon: ItemApplySource['summon'] = null
   let courierGround: string | null = null
   let courierFlying: string | null = null
@@ -283,12 +290,58 @@ function extractApply(raw: KVObject): ItemApplySource {
           }
         } else if (type === 'particle_create') {
           // Частица, которую игра создаёт на модели героя/предмета. В файловом моде её можно
-          // прикрепить к модели через particle_cfg_list (см. model-particles.ts). Частицы только
-          // для экрана загрузки (spawn_in_loadout_only=1) и частицы сущности витрины не берём.
+          // прикрепить к модели через particle_cfg_list (см. model-particles.ts). Эффекты только
+          // для экрана загрузки (spawn_in_loadout_only=1) и общие эффекты витрины
+          // (npc_dota_loadout_generic) не берём.
           const loadoutOnly = kvString(mod.spawn_in_loadout_only).trim()
-          if (asset === '' && loadoutOnly !== '1' && /^particles\/.+\.vpcf$/i.test(modifier)) {
-            if (!particleCreate.includes(modifier)) particleCreate.push(modifier)
+          if (loadoutOnly === '1') continue
+          const rawAsset = kvString(mod.asset).trim().replace(/\\/g, '/')
+          const rawModifier = kvString(mod.modifier).trim().replace(/\\/g, '/')
+          let particlePath = ''
+          let targetAsset = ''
+          if (rawModifier && /^particles\/.+\.vpcf$/i.test(rawModifier)) {
+            particlePath = rawModifier
+            targetAsset = rawAsset
+          } else if (rawAsset && /^particles\/.+\.vpcf$/i.test(rawAsset)) {
+            // Встречается у предметов, где эффект уже лежит в ресурсах: asset — сама частица.
+            particlePath = rawAsset
           }
+          // Привязка к конкретной сущности/модели: герой, модель предмета/арканы, частица.
+          // Общие сущности витрины и отряды/юниты без модели в паке пропускаем.
+          const validTarget = !targetAsset
+            || /^npc_dota_hero_/i.test(targetAsset)
+            || /^models\//i.test(targetAsset)
+            || /^particles\/.+\.vpcf$/i.test(targetAsset)
+          if (particlePath && validTarget) {
+            if (!particleCreate.some((p) => p.path === particlePath && p.asset === targetAsset)) {
+              particleCreate.push({ path: particlePath, asset: targetAsset })
+            }
+          }
+        } else if (type === 'bodygroup_visibility') {
+          const group = modifier.trim().toLowerCase()
+          const assetModel = asset.replace(/\\/g, '/')
+          if (group && /\.vmdl$/i.test(assetModel)) {
+            const value = Number.parseInt(kvString(mod.value, '0'), 10) || 0
+            const rule = { model: assetModel, group, value }
+            if (!bodygroups.some((b) => b.model === rule.model && b.group === rule.group && b.value === rule.value)) {
+              bodygroups.push(rule)
+            }
+          }
+        } else if (type === 'additional_wearable') {
+          const extra = asset.replace(/\\/g, '/')
+          if (/\.vmdl$/i.test(extra)) {
+            if (!additionalModels.includes(extra)) additionalModels.push(extra)
+          } else {
+            unsupported.push(type)
+          }
+        } else if (type === 'model_skin') {
+          const value = Number.parseInt(kvString(mod.skin, '0'), 10) || 0
+          if (value > 0 && skin === 0) skin = value
+        } else if (type === 'particle_snapshot') {
+          const from = asset.replace(/\\/g, '/')
+          const to = modifier.replace(/\\/g, '/')
+          if (/\.vsnap$/i.test(from) && /\.vsnap$/i.test(to)) snapshots.push({ from, to })
+          else if (from || to) unsupported.push(type)
         } else if (type === 'particle_combined') {
           // Парный эффект: при наличии двух предметов источник asset заменяется на modifier.
           if (/^particles\/.+\.vpcf$/i.test(asset) && /^particles\/.+\.vpcf$/i.test(modifier)) {
@@ -369,14 +422,22 @@ function extractApply(raw: KVObject): ItemApplySource {
       }
     }
   }
+  if (skin === 0 && visuals) {
+    const rootSkin = Number.parseInt(kvString(visuals.skin, '0'), 10) || 0
+    if (rootSkin > 0) skin = rootSkin
+  }
   return {
     model,
     summon,
     entitySwaps,
     pathSwaps,
+    snapshots,
     particles,
     particleCombined,
     particleCreate,
+    skin,
+    bodygroups,
+    additionalModels,
     attackEffects: [...new Set(attackEffects)],
     sounds,
     responseCriteria,
@@ -466,7 +527,7 @@ export function buildCatalog(input: BuildCatalogInput): CatalogData {
 
   progress('heroes', 'Разбор описаний героев…', 16)
   const heroFiles = archive.list().filter((e) => /^scripts\/npc\/heroes\/npc_dota_hero_[a-z0-9_]+\.txt$/.test(e.path) && !/_base\.txt$/.test(e.path))
-  interface RawHero { id: string; key: string; heroId: number; name: string; model: string; personaModel: string | null; roles: string[]; complexity: number; attr: Attr; order: number }
+  interface RawHero { id: string; key: string; heroId: number; name: string; model: string; variantModels: string[]; personaModel: string | null; roles: string[]; complexity: number; attr: Attr; order: number }
   const rawHeroes: RawHero[] = []
   for (const file of heroFiles) {
     const text = archive.readText(file.path, 'latin1')
@@ -484,6 +545,11 @@ export function buildCatalog(input: BuildCatalogInput): CatalogData {
       if (!heroId) continue
       const model = kvString(h.Model)
       if (!model) continue
+      const variantModels: string[] = []
+      for (let n = 0; n < 8; n++) {
+        const value = kvString(h[n === 0 ? 'Model' : `Model${n}`]).trim()
+        if (value && /\.vmdl$/i.test(value) && !/error\.vmdl$/i.test(value)) variantModels.push(value)
+      }
       const rawAttr = kvString(h.AttributePrimary)
       const attr: Attr = rawAttr.includes('STRENGTH') ? 'str' : rawAttr.includes('AGILITY') ? 'agi' : rawAttr.includes('INTELLIGENCE') ? 'int' : 'all'
       const roleRaw = kvString(h.Role)
@@ -496,6 +562,7 @@ export function buildCatalog(input: BuildCatalogInput): CatalogData {
         heroId,
         name: kvString(h.workshop_guide_name) || capitalize(id.replace(/_/g, ' ')),
         model,
+        variantModels,
         personaModel,
         roles: roleRaw ? roleRaw.split(',').map((r) => r.trim()).filter(Boolean) : [],
         complexity: Math.min(3, Math.max(1, Number.parseInt(kvString(h.Complexity, '1'), 10) || 1)),
@@ -520,6 +587,13 @@ export function buildCatalog(input: BuildCatalogInput): CatalogData {
     const unit = kvObject(unitValue)
     const unitModel = kvString(unit?.Model).trim()
     if (unitModel) unitModels[unitKey] = unitModel
+  }
+  // Варианты модели героя (Tiny: Model, Model1, Model2, Model3) игра выбирает как
+  // npc_dota_hero_<id>_variant_<n> в entity_model предметов.
+  for (const hero of rawHeroes) {
+    for (let n = 0; n < hero.variantModels.length; n++) {
+      unitModels[`npc_dota_hero_${hero.id}_variant_${n}`] = hero.variantModels[n]
+    }
   }
   progress('items', 'Построение каталога предметов…', 42)
 
@@ -674,15 +748,31 @@ export function buildCatalog(input: BuildCatalogInput): CatalogData {
     if (!raw || kvString(raw.prefab) !== 'wearable') continue
     const used = kvObject(raw.used_by_heroes)
     if (!used) continue
-    const slot = normalizeSlot(kvString(raw.item_slot))
+    let slot = normalizeSlot(kvString(raw.item_slot))
+    // У оружия и части рук item_slot в items_game часто пустой — слот определяется по имени/модели.
+    if (!slot) slot = inferWeaponOrSlot(raw)
     if (!slot) continue
     for (const heroKey of Object.keys(used)) {
       if (used[heroKey] !== '1') continue
       const rawHero = heroByKey.get(heroKey)
       if (!rawHero) continue
       const hero = heroes[rawHero.id]
-      const heroSlot = hero.slots.find((s) => s.id === slot)
-      if (!heroSlot) continue
+      let heroSlot = hero.slots.find((s) => s.id === slot)
+      if (!heroSlot) {
+        const { base, persona } = baseSlotKey(slot)
+        heroSlot = {
+          id: slot,
+          label: slotLabelFor(hero.id, slot, '', ''),
+          icon: base,
+          isPersona: persona,
+          defaultItemId: '',
+          defaultItemName: 'Стандартный предмет',
+          defaultModel: null,
+          defaultUnitModel: null,
+          itemIds: []
+        }
+        hero.slots.push(heroSlot)
+      }
       const item = ensureItem(id)
       if (!item) continue
       if (!item.heroIds.includes(rawHero.id)) item.heroIds.push(rawHero.id)
@@ -690,6 +780,11 @@ export function buildCatalog(input: BuildCatalogInput): CatalogData {
     }
   }
   for (const hero of Object.values(heroes)) {
+    hero.slots.sort((a, b) => {
+      const ka = slotSortKey(a.id)
+      const kb = slotSortKey(b.id)
+      return ka[0] - kb[0] || ka[1] - kb[1] || ka[2].localeCompare(kb[2])
+    })
     for (const slot of hero.slots) slot.itemIds.sort((a, b) => Number(a) - Number(b))
   }
 
@@ -819,19 +914,23 @@ export function itemExistsInGame(archive: { has(p: string): boolean }, path: str
 export function compiledPathFor(assetPath: string): string {
   const normalized = assetPath.trim().replace(/\\/g, '/')
   if (/_c$/i.test(normalized)) return normalized
-  return /\.(vmdl|vpcf|vmat|vtex|vpcf)$/i.test(normalized) ? `${normalized}_c` : normalized
+  return /\.(vmdl|vpcf|vmat|vtex|vsnap)$/i.test(normalized) ? `${normalized}_c` : normalized
 }
 
 export interface SupportOperation {
   target: string
   source: string
-  kind: 'model' | 'particle' | 'image'
+  kind: 'model' | 'particle' | 'image' | 'snapshot'
   /** частицы particle_create, которые нужно прикрепить к записываемой модели (particle_cfg_list) */
   injectParticles?: string[]
   /** модификаторы activity, которые нужно снять с анимаций модели (ANIM/ASEQ) */
   stripActivities?: string[]
-  /** модели предметов из слотов без стоковой модели, вливаемые в модель-цель (например, аркана Io) */
+  /** модели, вливаемые в модель-цель (дополнительные модели предмета и слоты без стоковой модели) */
   mergeModels?: string[]
+  /** выбранный набор материалов записываемой модели (model_skin) */
+  skin?: number
+  /** правила видимости частей записываемой модели (bodygroup_visibility) */
+  bodygroups?: BodygroupRule[]
   /** заменить модель-цель на стоковую без мешей (модель предмета уже влита в тело героя) */
   hideModel?: boolean
   /** перенумеровать последовательности модели под стоковую модель-цель (например, тело Io) */
@@ -850,12 +949,17 @@ const COURIER_STOCK_FLYING = 'models/props_gameplay/donkey_wings.vmdl'
 /** Стоковая модель сущности из npc_units: точное имя, затем npc_<asset>1 / _upgraded и похожие. */
 export function resolveUnitModelFromMap(unitModels: Record<string, string>, asset: string): string | null {
   if (!asset) return null
-  for (const key of [asset, `${asset}1`, `${asset}_1`, `${asset}2`]) {
+  const base = asset.replace(/_\d+$/, '')
+  const candidates = new Set([asset, `${asset}1`, `${asset}_1`, `${asset}2`])
+  if (base !== asset) {
+    for (const key of [base, `${base}1`, `${base}_1`, `${base}2`, `${base}_upgraded`, `${base}_upgraded1`]) candidates.add(key)
+  }
+  for (const key of candidates) {
     const model = unitModels[key]
     if (model && !/invisiblebox/i.test(model)) return model
   }
   for (const key of Object.keys(unitModels)) {
-    if (!key.startsWith(asset)) continue
+    if (!key.startsWith(asset) && !key.startsWith(base)) continue
     const model = unitModels[key]
     if (model && !/invisiblebox/i.test(model)) return model
   }
@@ -1000,19 +1104,23 @@ export function evaluateHeroItemSupport(
     if (offhand) addOp(offhand, 'models/items/legion_commander/voth_domosh/voth_domosh_sword.vmdl', 'model')
   }
 
-  // 4. Замены сущностей: призывы, герой-сущность (Zeus/PA/Nyx), а также модели, привязанные к npc_units.
+  // 4. Замены сущностей: призывы, герой-сущность (Zeus/PA/Nyx), варианты моделей и модели-цели.
   for (const swap of apply.entitySwaps) {
     let target: string | null = null
     if (swap.asset === hero.key) target = hero.model
+    else if (/\.vmdl$/i.test(swap.asset)) target = swap.asset
     else target = resolveUnitModelFromMap(unitModels, swap.asset)
     if (target) {
       const op = addOp(target, swap.model, 'model')
-      if (op && swap.asset === hero.key) primaryOps.push(op)
+      if (op && (swap.asset === hero.key || compiledPathFor(target) === compiledPathFor(hero.model))) primaryOps.push(op)
     } else missing++
   }
 
   // 5. Прямые файловые замены моделей и материалов из visuals.
   for (const swap of apply.pathSwaps) addOp(swap.from, swap.to, 'model')
+
+  // 5a. Снимки частиц (particle_snapshot): компилированный .vsnap_c предмета под стоковый путь.
+  for (const swap of apply.snapshots) addOp(swap.from, swap.to, 'snapshot')
 
   // 6. Прямые замены частиц (включая particle_clientside).
   for (const swap of apply.particles) addOp(swap.from, swap.to, 'particle')
@@ -1021,8 +1129,8 @@ export function evaluateHeroItemSupport(
   for (const picture of apply.pictures) addOp(picture.to, picture.from, 'image')
 
   // 6b. Модификаторы анимаций activity снимаем с модели, которая встаёт под путь героя.
+  const heroModelTarget = compiledPathFor(hero.model)
   if (apply.activities.length > 0) {
-    const heroModelTarget = compiledPathFor(hero.model)
     for (const op of primaryOps) {
       if (op.target === heroModelTarget) {
         op.stripActivities = [...new Set([...(op.stripActivities || []), ...apply.activities])]
@@ -1030,13 +1138,108 @@ export function evaluateHeroItemSupport(
     }
   }
 
+  // 6b2. Выбранный набор материалов (model_skin) и дополнительные модели предмета
+  // (additional_wearable) применяем к модели предмета/героя, которая пишется в пак.
+  const primaryModels = primaryOps.filter((op) => op.kind === 'model')
+  const heroOp = operations.find((op) => op.kind === 'model' && op.target === heroModelTarget)
+  const itemOp = primaryModels.find((op) => op !== heroOp)
+    || primaryModels.find((op) => op.source !== heroModelTarget)
+    || primaryModels[0]
+  if (itemOp) {
+    if (apply.additionalModels.length > 0) {
+      const available: string[] = []
+      for (const extra of apply.additionalModels) {
+        const compiled = compiledPathFor(extra)
+        if (archive.has(compiled)) available.push(compiled)
+        else missing++
+      }
+      if (available.length > 0) {
+        itemOp.mergeModels = [...new Set([...(itemOp.mergeModels || []), ...available])]
+      }
+    }
+  }
+  // model_skin: обычно набор материалов меняет саму модель предмета (шлем, плащ, аркана).
+  // Но у части предметов (аркана-причёска Lina, костюмы Diretide, отдельные сеты) набор
+  // задаёт материал тела героя — тогда skin применяется к копии стоковой модели героя.
+  if (apply.skin > 0) {
+    const readModel = (p: string): Buffer | null => {
+      const reader = archive as unknown as { read?: (path: string) => Buffer | null }
+      return typeof reader.read === 'function' ? reader.read(p) : null
+    }
+    const itemHasSkin = itemOp ? modelSkinMaterials(readModel(itemOp.source), apply.skin).size > 0 : false
+    if (itemOp && itemHasSkin) {
+      if (!(itemOp.skin && itemOp.skin > 0)) itemOp.skin = apply.skin
+    } else {
+      const heroBytes = readModel(heroModelTarget)
+      const heroHasSkin = heroBytes ? modelSkinMaterials(heroBytes, apply.skin).size > 0 : false
+      if (heroHasSkin) {
+        // Если тело героя уже заменяется (аркана/персона), skin относится к его модели,
+        // только когда сама эта модель умеет набор; иначе оставляем skin на модели предмета.
+        if (heroOp && heroOp.source === heroModelTarget) {
+          if (!(heroOp.skin && heroOp.skin > 0)) heroOp.skin = apply.skin
+        } else if (!heroOp) {
+          const created = addOp(hero.model, hero.model, 'model')
+          if (created) {
+            if (!(created.skin && created.skin > 0)) created.skin = apply.skin
+            if (itemOp) itemOp.skin = 0
+          } else if (itemOp && !(itemOp.skin && itemOp.skin > 0)) {
+            itemOp.skin = apply.skin
+          }
+        } else if (itemOp && !(itemOp.skin && itemOp.skin > 0)) {
+          // Тело заменено другой моделью (например, арканой) — применяем skin к телу,
+          // если новая модель поддерживает этот набор, иначе к предмету.
+          if (modelSkinMaterials(readModel(heroOp.source), apply.skin).size > 0) {
+            if (!(heroOp.skin && heroOp.skin > 0)) heroOp.skin = apply.skin
+          } else {
+            itemOp.skin = apply.skin
+          }
+        }
+      } else if (itemOp && !(itemOp.skin && itemOp.skin > 0)) {
+        itemOp.skin = apply.skin
+      }
+    }
+  }
+
   // 6c. Частицы particle_create прикрепляем к модели предмета/героя через particle_cfg_list:
   // именно они дают огонь, свечение и прочие эффекты, которые игра создаёт для предмета.
+  // Если asset указывает на героя или его модель (например, эффект плеча для арканы),
+  // вешаем эффект на тело героя, а не на модель предмета.
   if (apply.particleCreate.length > 0) {
-    const modelOps = operations.filter((op) => op.kind === 'model')
-    const targets = primaryOps.length > 0 ? [...new Set(primaryOps)] : modelOps.slice(0, 1)
-    for (const op of targets) {
-      op.injectParticles = [...new Set([...(op.injectParticles || []), ...apply.particleCreate])]
+    const heroModelNoC = heroModelTarget.replace(/_c$/i, '').toLowerCase()
+    const heroKeyLc = hero.key.toLowerCase()
+    const ensureHeroHost = (): SupportOperation | null => {
+      const existing = operations.find((op) => op.kind === 'model' && op.target === heroModelTarget)
+      if (existing) return existing
+      if (!archive.has(heroModelTarget)) return null
+      const made: SupportOperation = { target: heroModelTarget, source: heroModelTarget, kind: 'model' }
+      operations.push(made)
+      return made
+    }
+    for (const created of apply.particleCreate) {
+      let host: SupportOperation | null = itemOp
+      const asset = created.asset.replace(/\\/g, '/').trim()
+      if (asset) {
+        const assetNoC = asset.replace(/\.vmdl$/i, '').replace(/_c$/i, '').toLowerCase()
+        const assetCompiled = /\.vmdl$/i.test(asset) ? compiledPathFor(asset) : ''
+        const modelMatch = assetCompiled
+          ? operations.find((op) => op.kind === 'model' && (op.target === assetCompiled || op.source === assetCompiled))
+          : undefined
+        if (modelMatch) host = modelMatch
+        else if (asset.toLowerCase() === heroKeyLc || assetNoC === heroModelNoC || asset.toLowerCase().startsWith('npc_dota_hero_')) {
+          host = ensureHeroHost() ?? itemOp
+        } else if (/^models\//i.test(asset)) {
+          // Модель другого предмета/арканы: если она участвует в этой же установке — на неё,
+          // иначе на тело героя (у него есть нужные кости и крепления).
+          host = heroOp ?? itemOp
+        } else if (/^particles\//i.test(asset)) {
+          host = itemOp
+        } else {
+          host = null
+        }
+      }
+      // Предмет без собственной модели (например, только ambient-эффект): вешаем эффект на тело героя.
+      if (!host && !asset) host = ensureHeroHost()
+      if (host) host.injectParticles = [...new Set([...(host.injectParticles || []), created.path])]
     }
   }
 
@@ -1096,13 +1299,14 @@ export function evaluateCategoryItemSupport(
     else missing++
   }
   for (const swap of apply.pathSwaps) addOp(swap.from, swap.to, 'model')
+  for (const swap of apply.snapshots) addOp(swap.from, swap.to, 'snapshot')
   const swaps = attackOnly ? apply.particles.filter((p) => ATTACK_FX_RE.test(`${p.from} ${p.to}`)) : apply.particles
   for (const swap of swaps) addOp(swap.from, swap.to, 'particle')
   for (const picture of apply.pictures) addOp(picture.to, picture.from, 'image')
 
   if (!attackOnly && apply.particleCreate.length > 0) {
     for (const op of operations.filter((o) => o.kind === 'model')) {
-      op.injectParticles = [...new Set([...(op.injectParticles || []), ...apply.particleCreate])]
+      op.injectParticles = [...new Set([...(op.injectParticles || []), ...apply.particleCreate.map((p) => p.path)])]
     }
   }
 

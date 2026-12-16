@@ -173,6 +173,18 @@ export interface InstallReport {
   finishedAt: number
 }
 
+export interface CleanupReport {
+  ok: boolean
+  action: 'cleanup'
+  summary: string
+  error?: string
+  checks: CheckItem[]
+  removed: Array<{ path: string; name: string; sizeBytes: number }>
+  kept: string[]
+  freedBytes: number
+  finishedAt: number
+}
+
 export interface ConfigCompatibility {
   configId: string
   title: string
@@ -264,6 +276,7 @@ export interface DotaApi {
   getPackState(): Promise<PackState>
   loadPack(): Promise<InstallReport>
   restorePack(): Promise<InstallReport>
+  cleanupPaks(): Promise<CleanupReport>
   updateSettings(patch: Partial<AppSettings>): Promise<Bootstrap>
   windowControl(action: WindowAction): void
   openPath(target: 'game' | 'mods' | 'data'): Promise<string>

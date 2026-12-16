@@ -115,6 +115,7 @@ export function registerIpc(ctx: IpcContext): void {
   ipcMain.handle('pack:delete', (_e, id: unknown) => db.deleteConfig(asString(id, 'id')))
   ipcMain.handle('pack:load', () => installer.install())
   ipcMain.handle('pack:restore', () => installer.restore())
+  ipcMain.handle('pack:cleanup', () => installer.cleanupPaks())
 
   ipcMain.handle('settings:update', (_e, rawPatch: unknown) => {
     const patch = (rawPatch && typeof rawPatch === 'object' ? rawPatch : {}) as Partial<AppSettings>

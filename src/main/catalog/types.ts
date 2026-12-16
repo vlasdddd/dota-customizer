@@ -1,12 +1,25 @@
 import type { Attr, CategoryId, CategoryMeta } from '../../shared/types'
 
-export const CATALOG_SCHEMA_VERSION = 10
+export const CATALOG_SCHEMA_VERSION = 11
 
 export interface ParticleSwap {
   /** исходный (стоковый) путь .vpcf из items_game */
   from: string
   /** путь частицы выбранного предмета .vpcf */
   to: string
+}
+
+/** Частица particle_create: asset — сущность/модель, на которой игра создаёт эффект ('' — сама вещь). */
+export interface CreatedParticle {
+  path: string
+  asset: string
+}
+
+/** Правило видимости части модели (bodygroup_visibility): group получает значение value на модели model. */
+export interface BodygroupRule {
+  model: string
+  group: string
+  value: number
 }
 
 export interface SummonSwap {
@@ -28,11 +41,19 @@ export interface ItemApplySource {
   entitySwaps: EntitySwap[]
   /** прямые файловые замены путь→путь: model, hero_model_change, npc_material_override */
   pathSwaps: ParticleSwap[]
+  /** замены снимков частиц particle_snapshot: файл .vsnap предмета ставится под стоковый путь */
+  snapshots: ParticleSwap[]
   particles: ParticleSwap[]
   /** парные эффекты particle_combined: при наличии обоих предметов источник from заменяется на to */
   particleCombined: ParticleSwap[]
   /** частицы particle_create, которые игра создаёт на герое/модели предмета (не только витрина) */
-  particleCreate: string[]
+  particleCreate: CreatedParticle[]
+  /** выбранный набор материалов модели (model_skin) */
+  skin: number
+  /** правила видимости частей моделей (bodygroup_visibility) */
+  bodygroups: BodygroupRule[]
+  /** дополнительные носимые модели предмета (additional_wearable) */
+  additionalModels: string[]
   /** эффекты атаки Diretide (diretide_effect asset emblem_attack_effect): частицы attack_modifier_* */
   attackEffects: string[]
   /** замены звуковых событий (sound, chatwheel): from — стоковое событие, to — событие предмета */

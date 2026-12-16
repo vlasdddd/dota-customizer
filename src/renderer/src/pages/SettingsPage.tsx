@@ -1,17 +1,18 @@
 import { useState, type JSX } from 'react'
 import {
-  AlertTriangle, CheckCircle2, Clock, Database, FolderOpen, Gamepad2, HardDrive, History, Info, PackageCheck, RefreshCw, RotateCcw, ShieldCheck, XCircle
+  AlertTriangle, CheckCircle2, Clock, Database, FolderOpen, Gamepad2, HardDrive, History, Info, PackageCheck, RefreshCw, RotateCcw, ShieldCheck, Trash2, XCircle
 } from 'lucide-react'
-import type { Bootstrap, InstallReport, ModFolderChoice } from '@shared/types'
+import type { Bootstrap, CleanupReport, InstallReport, ModFolderChoice } from '@shared/types'
 import { cn, countLabel, errorText, formatBytes, formatDate, formatFullDate, plural } from '../lib/format'
-import { Callout, Pill, Spinner } from '../components/ui'
+import { Callout, Modal, Pill, Spinner } from '../components/ui'
 import { InstallModal } from '../components/InstallModal'
 
 const ACTION_LABELS: Record<string, string> = {
   install: 'Загрузка пака',
   restore: 'Восстановление оригиналов',
   update: 'Проверка обновления',
-  recover: 'Восстановление после сбоя'
+  recover: 'Восстановление после сбоя',
+  cleanup: 'Очистка лишних паков'
 }
 
 function InfoRow({ label, value, mono = false }: { label: string; value: string; mono?: boolean }): JSX.Element {
@@ -29,6 +30,7 @@ export function SettingsPage({
   onCheckUpdates,
   onUpdateSettings,
   onPackChanged,
+  onCleanupPaks,
   notify
 }: {
   boot: Bootstrap
@@ -36,6 +38,7 @@ export function SettingsPage({
   onCheckUpdates: () => Promise<void>
   onUpdateSettings: (patch: { modFolder: ModFolderChoice }) => Promise<void>
   onPackChanged: (report: InstallReport) => void
+  onCleanupPaks: () => Promise<CleanupReport>
   notify: (tone: 'success' | 'error' | 'info', title: string, message?: string) => void
 }): JSX.Element {
   const game = boot.game
@@ -44,6 +47,9 @@ export function SettingsPage({
   const [checking, setChecking] = useState(false)
   const [restoreOpen, setRestoreOpen] = useState(false)
   const [changingFolder, setChangingFolder] = useState(false)
+  const [cleanupOpen, setCleanupOpen] = useState(false)
+  const [cleaning, setCleaning] = useState(false)
+  const [cleanupReport, setCleanupReport] = useState<CleanupReport | null>(null)
 
   const run = async (kind: 'scan' | 'check'): Promise<void> => {
     if (kind === 'scan') setScanning(true)
@@ -66,7 +72,21 @@ export function SettingsPage({
     try { await onUpdateSettings({ modFolder: choice }) } finally { setChangingFolder(false) }
   }
 
-  const busy = scanning || checking || changingFolder
+  const runCleanup = async (): Promise<void> => {
+    setCleaning(true)
+    try {
+      const report = await onCleanupPaks()
+      setCleanupOpen(false)
+      setCleanupReport(report)
+    } catch (error) {
+      setCleanupOpen(false)
+      notify('error', 'Не удалось очистить лишние паки', errorText(error))
+    } finally {
+      setCleaning(false)
+    }
+  }
+
+  const busy = scanning || checking || changingFolder || cleaning
 
   return (
     <div className="scroll-thin h-full overflow-y-auto overscroll-contain">
@@ -200,6 +220,15 @@ export function SettingsPage({
                 })}
               </div>
             )}
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.055] pt-4">
+              <div className="min-w-0 text-[12px] leading-relaxed text-slate-500">
+                Очистка удаляет лишние <span className="font-mono text-slate-300">pak30–pak99_dir.vpk</span> и старые <span className="font-mono text-slate-300">maps/dota.vpk</span> в языковых папках, оставляя только {installed ? <span className="font-semibold text-mint-400">{installed.pakName}</span> : 'нужный пак (сейчас установленного пака нет)'}. Файлы Valve и <span className="font-mono text-slate-300">game/dota</span> не затрагиваются.
+              </div>
+              <button type="button" onClick={() => setCleanupOpen(true)} disabled={busy || !game.found} className="btn btn-ghost btn-sm shrink-0">
+                <Trash2 className="h-4 w-4" /> Очистить лишние паки
+              </button>
+            </div>
           </section>
 
           {/* Пак и резервные копии */}
@@ -371,6 +400,72 @@ export function SettingsPage({
           onClose={() => setRestoreOpen(false)}
           onFinished={(report) => onPackChanged(report)}
         />
+      )}
+
+      {cleanupOpen && (
+        <Modal onClose={cleaning ? undefined : () => setCleanupOpen(false)} width="max-w-[520px]" labelledBy="cleanup-modal-title">
+          <div className="p-6">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-400/25 bg-amber-400/10 text-amber-300">
+              <Trash2 className="h-5 w-5" />
+            </div>
+            <h2 id="cleanup-modal-title" className="mt-4 text-[20px] font-black tracking-[-0.025em] text-white">Очистить лишние паки?</h2>
+            <p className="mt-2 text-[13px] leading-relaxed text-slate-400">
+              Будут удалены все <span className="font-mono text-slate-300">pak30–pak99_dir.vpk</span> (кроме 64–67), их тома и старые <span className="font-mono text-slate-300">maps/dota.vpk</span> в папках <span className="font-mono text-slate-300">dota_russian</span>, <span className="font-mono text-slate-300">dota_koreana</span> и <span className="font-mono text-slate-300">dota_schinese</span>.
+            </p>
+            <div className="mt-3 rounded-xl border border-white/[0.06] bg-black/20 px-3.5 py-3 text-[12px] leading-relaxed text-slate-400">
+              {installed
+                ? <>Останется только установленный пак: <span className="font-mono font-semibold text-mint-400">{installed.pakName}</span>{installed.extraFiles && installed.extraFiles.length > 0 ? ' и maps/dota.vpk' : ''}.</>
+                : <>Установленного пака сейчас нет, поэтому будут удалены все лишние паки из этого диапазона. Файлы Valve и папка <span className="font-mono">game/dota</span> не трогаются.</>}
+              {' '}Dota 2 должна быть закрыта.
+            </div>
+            <div className="mt-6 flex justify-end gap-2.5">
+              <button type="button" onClick={() => setCleanupOpen(false)} disabled={cleaning} className="btn btn-ghost">Отмена</button>
+              <button type="button" onClick={() => { void runCleanup() }} disabled={cleaning} className="btn btn-danger">
+                {cleaning ? <Spinner className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />} {cleaning ? 'Очищаем…' : 'Очистить'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {cleanupReport && (
+        <Modal onClose={() => setCleanupReport(null)} width="max-w-[520px]" labelledBy="cleanup-report-title">
+          <div className="p-6">
+            <div className={cn('flex h-12 w-12 items-center justify-center rounded-2xl border', cleanupReport.ok ? 'border-mint-400/25 bg-mint-400/10 text-mint-400' : 'border-rose-450/25 bg-rose-450/10 text-rose-450')}>
+              {cleanupReport.ok ? <CheckCircle2 className="h-5 w-5" /> : <AlertTriangle className="h-5 w-5" />}
+            </div>
+            <h2 id="cleanup-report-title" className="mt-4 text-[20px] font-black tracking-[-0.025em] text-white">
+              {cleanupReport.ok ? 'Очистка завершена' : 'Очистка не удалась'}
+            </h2>
+            <p className="mt-2 text-[13px] leading-relaxed text-slate-400">{cleanupReport.error || cleanupReport.summary}</p>
+            {cleanupReport.removed.length > 0 && (
+              <div className="mt-4 max-h-[240px] overflow-y-auto rounded-xl border border-white/[0.06] bg-black/20 p-3">
+                <div className="mb-2 text-[10.5px] font-extrabold uppercase tracking-[0.12em] text-slate-500">Удалено · {cleanupReport.removed.length} · {formatBytes(cleanupReport.freedBytes)}</div>
+                <ul className="space-y-1">
+                  {cleanupReport.removed.map((r) => (
+                    <li key={r.path} className="flex items-center justify-between gap-3 text-[11.5px]">
+                      <span className="truncate font-mono text-slate-300">{r.name}</span>
+                      <span className="shrink-0 text-slate-500">{formatBytes(r.sizeBytes)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {cleanupReport.kept.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {cleanupReport.kept.map((k) => <Pill key={k} tone="mint">оставлен {k}</Pill>)}
+              </div>
+            )}
+            {cleanupReport.checks.filter((c) => c.status === 'error' || c.status === 'warn').length > 0 && (
+              <ul className="mt-3 space-y-1 text-[12px] leading-relaxed text-amber-200/90">
+                {cleanupReport.checks.filter((c) => c.status === 'error' || c.status === 'warn').map((c) => <li key={c.id}>• {c.label}: {c.detail}</li>)}
+              </ul>
+            )}
+            <div className="mt-6 flex justify-end">
+              <button type="button" onClick={() => setCleanupReport(null)} className="btn btn-primary">Готово</button>
+            </div>
+          </div>
+        </Modal>
       )}
       </div>
     </div>

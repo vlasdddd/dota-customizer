@@ -3,14 +3,15 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import type { Db } from '../db'
 import type { CatalogService } from '../catalog/service'
-import { dotaIsRunning, listModPaks } from '../game/detect'
+import { dotaIsRunning, listModPaks, MOD_FOLDERS } from '../game/detect'
 import { buildVpk, verifyVpkBuffer, VpkArchive, type VpkWriteEntry } from '../game/vpk'
 import { addParticleChildren, withParticles } from '../game/model-particles'
 import { withSurfaceHitboxes } from '../game/model-hitboxes'
 import { particleFacts, type ParticleFacts } from '../game/particle-classify'
 import { modelAttachmentBones, modelBoneNames, withAttachments } from '../game/model-attachments'
 import { mergedModel } from '../game/model-merge'
-import { withoutMeshes } from '../game/model-bodygroups'
+import { withBodygroups, withoutMeshes } from '../game/model-bodygroups'
+import { withSkin } from '../game/model-skin'
 import { numberedAs } from '../game/model-sequences'
 import { compiledPathFor } from '../catalog/build'
 import { asModel } from '../game/model-anim'
@@ -20,6 +21,7 @@ import { buildSoundEntries } from '../game/item-sounds'
 import type {
   AppEvent,
   CheckItem,
+  CleanupReport,
   ConfigCompatibility,
   ConfigInstallOutcome,
   InstallReport,
@@ -647,7 +649,7 @@ export class PackInstaller {
         // ко всем базовым моделям героев, чтобы аура была под героем и его иллюзиями.
         interface PlannedEntry {
           source: string
-          kind: 'model' | 'particle' | 'image'
+          kind: 'model' | 'particle' | 'image' | 'snapshot'
           inject: string[]
           children: string[]
           strip: string[]
@@ -655,8 +657,12 @@ export class PackInstaller {
           attachCopies: Array<{ from: string; names: string[] }>
           /** Whether a particle hosted here needs surface hitboxes (C_INIT_CreateOnModel). */
           needsSurface: boolean
-          /** Item models merged into this model (slots with no stock model, e.g. Io's arcana). */
+          /** Models merged into this model (additional wearables, slots with no stock model). */
           mergeModels: string[]
+          /** Selected material set (model_skin) applied to the model and merged donors. */
+          skin: number
+          /** Bodygroup visibility rules (bodygroup_visibility) applied to the model. */
+          bodygroups: Map<string, number>
           /** Draw nothing at this stock slot path (item already merged into the hero body). */
           hideModel: boolean
           /** Number the model's sequences as the stock model at this path (Io's arcana body). */
@@ -666,7 +672,7 @@ export class PackInstaller {
         const ensurePlanned = (target: string, source: string, kind: PlannedEntry['kind']): PlannedEntry => {
           const existing = planned.get(target)
           if (existing) return existing
-          const made: PlannedEntry = { source, kind, inject: [], children: [], strip: [], attachCopies: [], needsSurface: false, mergeModels: [], hideModel: false, renumberSequences: false }
+          const made: PlannedEntry = { source, kind, inject: [], children: [], strip: [], attachCopies: [], needsSurface: false, mergeModels: [], skin: 0, bodygroups: new Map(), hideModel: false, renumberSequences: false }
           planned.set(target, made)
           return made
         }
@@ -690,6 +696,11 @@ export class PackInstaller {
           }
           if (file.mergeModels?.length) {
             entry.mergeModels = [...new Set([...entry.mergeModels, ...file.mergeModels])]
+          }
+          if (file.skin && file.skin > 0 && entry.skin === 0) entry.skin = file.skin
+          for (const rule of file.bodygroups || []) {
+            const group = rule.group.toLowerCase()
+            if (!entry.bodygroups.has(group)) entry.bodygroups.set(group, rule.value)
           }
           if (file.hideModel) entry.hideModel = true
           if (file.renumberSequences) entry.renumberSequences = true
@@ -841,15 +852,28 @@ export class PackInstaller {
         for (const [target, entry] of planned) {
           let bytes = archive.read(entry.source)
           if (!bytes) throw new Error(`Не удалось прочитать ресурс ${entry.source}`)
+          if (entry.kind === 'model' && entry.skin > 0) {
+            try {
+              bytes = withSkin(bytes, entry.skin) ?? bytes
+            } catch { /* модель без читаемых наборов материалов остаётся как есть */ }
+          }
           if (entry.kind === 'model' && entry.mergeModels.length > 0) {
             const donors = [...new Set(entry.mergeModels.map((m) => planned.get(m)?.source ?? m))]
             for (const mergeSource of donors) {
-              const donor = archive.read(mergeSource)
+              let donor = archive.read(mergeSource)
               if (!donor) throw new Error(`Не удалось прочитать модель для объединения ${mergeSource}`)
+              if (entry.skin > 0) {
+                try { donor = withSkin(donor, entry.skin) ?? donor } catch { /* без набора материалов — как есть */ }
+              }
               const merged = mergedModel(bytes, donor)
               if (!merged) throw new Error(`Не удалось объединить модель ${mergeSource} с ${target}`)
               bytes = merged
             }
+          }
+          if (entry.kind === 'model' && entry.bodygroups.size > 0) {
+            try {
+              bytes = withBodygroups(bytes, entry.bodygroups) ?? bytes
+            } catch { /* модель без групп частей остаётся как есть */ }
           }
           // Частица-обёртка (например, эффект Desolation или объединённый эффект арканы) может
           // ссылаться дочерней частицей на тот же стоковый путь, под который мы её кладём.
@@ -1250,6 +1274,159 @@ export class PackInstaller {
     const summary = `Оригинальное состояние восстановлено: ${removals.map((r) => r.label).join(' и ')} удалены${bootCfg?.originalAudio ? `; язык озвучки возвращён на ${bootCfg.originalAudio}` : ''}${autoCfg?.changed ? '; наши строки убраны из autoexec.cfg' : ''}`
     this.db.addHistory('restore', 'ok', summary)
     return { ok: true, action: 'restore', summary, checks, configs: [], warnings: [], finishedAt: Date.now() }
+  }
+
+  /**
+   * Удаляет лишние паки из языковых папок Dota 2, оставляя только установленный пак
+   * (pakNN_dir.vpk и/или maps/dota.vpk). Трогает только pak30–pak99 (кроме 64–67) и
+   * maps/dota.vpk внутри game/dota_<язык>; game/dota и pak01 не затрагиваются.
+   */
+  async cleanupPaks(): Promise<CleanupReport> {
+    const checks: CheckItem[] = []
+    const step = (id: string, label: string, status: CheckItem['status'], detail: string): CheckItem => {
+      const item: CheckItem = { id, label, status, detail }
+      const idx = checks.findIndex((c) => c.id === id)
+      if (idx >= 0) checks[idx] = item
+      else checks.push(item)
+      return item
+    }
+    const fail = (error: string): CleanupReport => {
+      this.db.addHistory('cleanup', 'error', error)
+      return { ok: false, action: 'cleanup', summary: 'Очистка не выполнена', error, checks, removed: [], kept: [], freedBytes: 0, finishedAt: Date.now() }
+    }
+
+    step('game', 'Dota 2 и языковые папки', 'pending', 'Проверяем установку игры…')
+    const detect = this.catalog.refreshDetection()
+    const info = detect.info
+    if (!info.found || !detect.installDir || !info.gameDir) {
+      step('game', 'Dota 2 и языковые папки', 'error', 'Dota 2 не найдена')
+      return fail('Dota 2 не найдена. Укажите установленную игру.')
+    }
+    const gameRoot = path.join(detect.installDir, 'game')
+    step('game', 'Dota 2 и языковые папки', 'ok', detect.installDir)
+
+    step('process', 'Игра не запущена', 'pending', 'Проверяем процессы Dota 2…')
+    if (this.runningCheck()) {
+      step('process', 'Игра не запущена', 'error', 'Dota 2 запущена. Закройте игру и повторите очистку.')
+      return fail('Dota 2 запущена. Закройте игру, чтобы приложение могло удалить лишние паки.')
+    }
+    step('process', 'Игра не запущена', 'ok', 'dota2.exe не запущена')
+
+    const installed = this.db.getInstalled()
+    const keepPaths = new Set<string>()
+    const kept: string[] = []
+    const keep = (filePath: string): void => {
+      const resolved = path.resolve(filePath)
+      keepPaths.add(resolved.toLowerCase())
+      kept.push(path.relative(gameRoot, resolved).replace(/\\/g, '/'))
+    }
+    if (installed) {
+      if (this.safeStoredPath(installed.pakPath)) keep(installed.pakPath)
+      for (const extra of installed.extraFiles || []) {
+        if (extra.role === 'terrain-map' && path.basename(extra.path).toLowerCase() === 'dota.vpk') keep(extra.path)
+      }
+    }
+
+    step('scan', 'Поиск лишних паков', 'pending', 'Просматриваем языковые папки…')
+    const candidates: Array<{ path: string; name: string; sizeBytes: number }> = []
+    const seen = new Set<string>()
+    const addCandidate = (filePath: string, dir: string, requirePakSlot?: string): void => {
+      const resolved = path.resolve(filePath)
+      const key = resolved.toLowerCase()
+      if (seen.has(key) || keepPaths.has(key)) return
+      if (!isInside(dir, resolved)) return
+      const name = path.basename(resolved)
+      if (requirePakSlot) {
+        if (!new RegExp(`^pak${requirePakSlot}_\\d{3}\\.vpk$`, 'i').test(name)) return
+      } else if (name.toLowerCase() === 'dota.vpk') {
+        if (path.basename(path.dirname(resolved)).toLowerCase() !== 'maps') return
+      } else {
+        const m = /^pak(\d{2})_dir\.vpk$/i.exec(name)
+        if (!m) return
+        const slot = Number(m[1])
+        if (slot < 30 || slot > 99 || RESERVED_SLOTS.has(slot)) return
+      }
+      let stat: fs.Stats
+      try { stat = fs.lstatSync(resolved) } catch { return }
+      if (!stat.isFile()) return
+      seen.add(key)
+      candidates.push({ path: resolved, name, sizeBytes: stat.size })
+    }
+
+    for (const suffix of MOD_FOLDERS) {
+      const dir = path.resolve(path.join(gameRoot, `dota_${suffix}`))
+      if (!fs.existsSync(dir)) continue
+      let dirStat: fs.Stats
+      try { dirStat = fs.lstatSync(dir) } catch { continue }
+      if (!dirStat.isDirectory() || !isInside(gameRoot, dir)) continue
+      let names: string[]
+      try { names = fs.readdirSync(dir) } catch { continue }
+      for (const name of names) {
+        const m = /^pak(\d{2})_dir\.vpk$/i.exec(name)
+        if (!m) continue
+        const slot = Number(m[1])
+        if (slot < 30 || slot > 99 || RESERVED_SLOTS.has(slot)) continue
+        addCandidate(path.join(dir, name), dir)
+        // Тома удаляемого пака (если чужой мод был разбит на pakNN_dir + pakNN_000…).
+        for (const sibling of names) {
+          if (new RegExp(`^pak${m[1]}_\\d{3}\\.vpk$`, 'i').test(sibling)) {
+            addCandidate(path.join(dir, sibling), dir, m[1])
+          }
+        }
+      }
+      const mapPath = path.join(dir, 'maps', 'dota.vpk')
+      if (fs.existsSync(mapPath)) addCandidate(mapPath, dir)
+    }
+    candidates.sort((a, b) => a.path.localeCompare(b.path))
+    step(
+      'scan',
+      'Поиск лишних паков',
+      'ok',
+      candidates.length > 0
+        ? `Найдено лишних файлов: ${candidates.length}`
+        : 'Лишних паков не найдено'
+    )
+
+    if (candidates.length === 0) {
+      this.catalog.refreshDetection()
+      const summary = installed
+        ? `Лишних паков нет — оставлен только ${kept.join(' и ') || 'установленный пак'}`
+        : 'Лишних паков в языковых папках нет'
+      this.db.addHistory('cleanup', 'ok', summary)
+      return { ok: true, action: 'cleanup', summary, checks, removed: [], kept, freedBytes: 0, finishedAt: Date.now() }
+    }
+
+    step('remove', 'Удаление лишних паков', 'pending', `Удаляем файлов: ${candidates.length}…`)
+    const removed: Array<{ path: string; name: string; sizeBytes: number }> = []
+    try {
+      for (const candidate of candidates) {
+        if (fs.existsSync(candidate.path)) fs.unlinkSync(candidate.path)
+        removed.push(candidate)
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      const freedBytes = removed.reduce((sum, r) => sum + r.sizeBytes, 0)
+      step('remove', 'Удаление лишних паков', 'error', message)
+      try { this.catalog.refreshDetection() } catch { /* обновится при следующем действии */ }
+      const partial = `Удалено ${removed.length} из ${candidates.length}, затем ошибка: ${message}`
+      this.db.addHistory('cleanup', 'error', partial)
+      return { ok: false, action: 'cleanup', summary: 'Очистка выполнена частично', error: message, checks, removed, kept, freedBytes, finishedAt: Date.now() }
+    }
+    const freedBytes = removed.reduce((sum, r) => sum + r.sizeBytes, 0)
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate.path)) {
+        step('verify', 'Проверка результата', 'error', `Файл не удалён: ${candidate.name}`)
+        return fail(`Не удалось удалить ${candidate.name}`)
+      }
+    }
+    step('remove', 'Удаление лишних паков', 'ok', `Удалено файлов: ${removed.length}`)
+    step('verify', 'Проверка результата', 'ok', `Освобождено ${(freedBytes / 1024 / 1024).toFixed(1)} МБ`)
+    this.catalog.refreshDetection()
+    const summary = kept.length > 0
+      ? `Удалено лишних паков: ${removed.length}; оставлен только ${kept.join(' и ')} (освобождено ${(freedBytes / 1024 / 1024).toFixed(1)} МБ)`
+      : `Удалено лишних паков: ${removed.length} (освобождено ${(freedBytes / 1024 / 1024).toFixed(1)} МБ)`
+    this.db.addHistory('cleanup', 'ok', summary)
+    return { ok: true, action: 'cleanup', summary, checks, removed, kept, freedBytes, finishedAt: Date.now() }
   }
 
   /** Ручная проверка обновлений Dota 2 (запуск из настроек или раздела пака). */

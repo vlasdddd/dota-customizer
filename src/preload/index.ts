@@ -19,6 +19,7 @@ const api: DotaApi = {
   getPackState: () => ipcRenderer.invoke('pack:state'),
   loadPack: () => ipcRenderer.invoke('pack:load'),
   restorePack: () => ipcRenderer.invoke('pack:restore'),
+  cleanupPaks: () => ipcRenderer.invoke('pack:cleanup'),
   updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
   windowControl: (action: WindowAction) => ipcRenderer.send('window:control', action),
   openPath: (target) => ipcRenderer.invoke('shell:openPath', target)

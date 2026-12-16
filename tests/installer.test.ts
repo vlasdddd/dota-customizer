@@ -23,7 +23,7 @@ function slot(overrides: Partial<CatalogSlot> & { id: string; defaultModel: stri
 }
 function applyBase(over: Partial<CatalogItem['apply']> = {}): CatalogItem['apply'] {
   return {
-    model: null, summon: null, entitySwaps: [], pathSwaps: [], particles: [], particleCombined: [], particleCreate: [], attackEffects: [], sounds: [], responseCriteria: [], pictures: [], activities: [],
+    model: null, summon: null, entitySwaps: [], pathSwaps: [], snapshots: [], particles: [], particleCombined: [], particleCreate: [], skin: 0, bodygroups: [], additionalModels: [], attackEffects: [], sounds: [], responseCriteria: [], pictures: [], activities: [],
     courierGround: null, courierFlying: null, persona: false, terrainWord: null, heroModelOverride: null,
     unsupportedTypes: [], modifierTypes: [], ...over
   }
@@ -297,6 +297,91 @@ describe('PackInstaller: применение, резервные копии, в
     expect(restored.ok, restored.error ?? '').toBe(true)
     expect(fs.existsSync(mapPath)).toBe(false)
     expect(ctx.db.getInstalled()).toBeNull()
+    ctx.archive.close()
+    ctx.db.close()
+  })
+
+  it('очищает лишние паки в языковых папках, оставляя только установленный пак и карту', async () => {
+    const ctx = setup()
+    ctx.db.saveConfig(ctx.heroDraft([{ slot: 'head', itemId: '1000', itemName: 'New Hair', imageUrl: '', support: 'full' }]))
+    ctx.db.saveConfig({ category: 'terrains', targetId: '7000', title: 'Test Terrain', subtitle: '', imageUrl: '', selections: [{ itemId: '7000', itemName: 'Test Terrain', imageUrl: '', support: 'full' }] })
+    const installed = await ctx.installer.install()
+    expect(installed.ok).toBe(true)
+    const keptPak = path.join(ctx.modFolder, 'pak30_dir.vpk')
+    const keptMap = path.join(ctx.modFolder, 'maps', 'dota.vpk')
+    expect(fs.existsSync(keptPak)).toBe(true)
+    expect(fs.existsSync(keptMap)).toBe(true)
+
+    const extraRussian = path.join(ctx.modFolder, 'pak31_dir.vpk')
+    const extraRussianVol = path.join(ctx.modFolder, 'pak31_000.vpk')
+    const reserved = path.join(ctx.modFolder, 'pak64_dir.vpk')
+    const valve = path.join(ctx.modFolder, 'pak01_dir.vpk')
+    const oldSlot = path.join(ctx.modFolder, 'pak29_dir.vpk')
+    const readme = path.join(ctx.modFolder, 'readme.txt')
+    for (const f of [extraRussian, extraRussianVol, reserved, valve, oldSlot, readme]) fs.writeFileSync(f, 'x')
+
+    const koreana = path.join(ctx.installDir, 'game', 'dota_koreana')
+    fs.mkdirSync(path.join(koreana, 'maps'), { recursive: true })
+    const foreignPak = path.join(koreana, 'pak40_dir.vpk')
+    const foreignVol = path.join(koreana, 'pak40_000.vpk')
+    const foreignMap = path.join(koreana, 'maps', 'dota.vpk')
+    const koreanaValve = path.join(koreana, 'pak01_dir.vpk')
+    for (const f of [foreignPak, foreignVol, foreignMap, koreanaValve]) fs.writeFileSync(f, 'y')
+    const corePak = path.join(ctx.gameDir, 'pak30_dir.vpk')
+    fs.writeFileSync(corePak, 'core')
+
+    const report = await ctx.installer.cleanupPaks()
+    expect(report.ok, report.error ?? '').toBe(true)
+    const removedNames = report.removed.map((r) => path.basename(r.path)).sort()
+    expect(removedNames).toEqual(['dota.vpk', 'pak31_000.vpk', 'pak31_dir.vpk', 'pak40_000.vpk', 'pak40_dir.vpk'].sort())
+    expect(report.kept).toEqual(expect.arrayContaining(['dota_russian/pak30_dir.vpk', 'dota_russian/maps/dota.vpk']))
+    expect(fs.existsSync(keptPak)).toBe(true)
+    expect(fs.existsSync(keptMap)).toBe(true)
+    for (const f of [extraRussian, extraRussianVol, foreignPak, foreignVol, foreignMap]) expect(fs.existsSync(f)).toBe(false)
+    for (const f of [reserved, valve, oldSlot, readme, koreanaValve, corePak]) expect(fs.existsSync(f)).toBe(true)
+    // Установленный пак и журнал не пострадали
+    expect(ctx.db.getInstalled()?.pakName).toBe('pak30_dir.vpk')
+    expect(ctx.db.listHistory().some((h) => h.action === 'cleanup' && h.status === 'ok')).toBe(true)
+    ctx.archive.close()
+    ctx.db.close()
+  })
+
+  it('без установленного пака очищает все лишние pak30–pak99 и старые maps/dota.vpk, не трогая pak01 и game/dota', async () => {
+    const ctx = setup()
+    const extras = [
+      path.join(ctx.modFolder, 'pak30_dir.vpk'),
+      path.join(ctx.modFolder, 'pak99_dir.vpk'),
+      path.join(ctx.modFolder, 'pak65_dir.vpk'),
+      path.join(ctx.modFolder, 'pak01_dir.vpk'),
+      path.join(ctx.gameDir, 'pak30_dir.vpk')
+    ]
+    for (const f of extras) fs.writeFileSync(f, 'z')
+    fs.mkdirSync(path.join(ctx.modFolder, 'maps'), { recursive: true })
+    fs.writeFileSync(path.join(ctx.modFolder, 'maps', 'dota.vpk'), 'terrain')
+    const report = await ctx.installer.cleanupPaks()
+    expect(report.ok, report.error ?? '').toBe(true)
+    expect(report.removed.map((r) => r.path)).toEqual(expect.arrayContaining([
+      path.join(ctx.modFolder, 'pak30_dir.vpk'),
+      path.join(ctx.modFolder, 'pak99_dir.vpk'),
+      path.join(ctx.modFolder, 'maps', 'dota.vpk')
+    ]))
+    expect(fs.existsSync(path.join(ctx.modFolder, 'pak65_dir.vpk'))).toBe(true)
+    expect(fs.existsSync(path.join(ctx.modFolder, 'pak01_dir.vpk'))).toBe(true)
+    expect(fs.existsSync(path.join(ctx.gameDir, 'pak30_dir.vpk'))).toBe(true)
+    expect(fs.existsSync(path.join(ctx.modFolder, 'pak30_dir.vpk'))).toBe(false)
+    ctx.archive.close()
+    ctx.db.close()
+  })
+
+  it('не очищает паки при запущенной Dota 2', async () => {
+    const ctx = setup()
+    const extra = path.join(ctx.modFolder, 'pak31_dir.vpk')
+    fs.writeFileSync(extra, 'x')
+    const running = new PackInstaller({ dataDir: ctx.dataDir, db: ctx.db, catalog: ctx.catalog, emit: () => {}, isDotaRunning: () => true })
+    const report = await running.cleanupPaks()
+    expect(report.ok).toBe(false)
+    expect(report.error).toMatch(/Dota 2 запущена/)
+    expect(fs.existsSync(extra)).toBe(true)
     ctx.archive.close()
     ctx.db.close()
   })

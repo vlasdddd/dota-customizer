@@ -5,7 +5,8 @@ import { particleFacts } from '../src/main/game/particle-classify'
 import { modelAttachmentBones, modelBoneNames, withAttachments } from '../src/main/game/model-attachments'
 import { mergedModel } from '../src/main/game/model-merge'
 import { numberedAs } from '../src/main/game/model-sequences'
-import { withoutMeshes } from '../src/main/game/model-bodygroups'
+import { withBodygroups, withoutMeshes } from '../src/main/game/model-bodygroups'
+import { modelSkinMaterials, withSkin } from '../src/main/game/model-skin'
 import { addParticleChildren } from '../src/main/game/model-particles'
 import { numberOf, readKv3 } from '../src/main/game/kv3'
 import { references, resourceBlock } from '../src/main/game/resource'
@@ -103,6 +104,43 @@ describe.skipIf(!fs.existsSync(STOCK))('эффекты предметов на �
         }
       }
     }
+  })
+
+  it('model_skin: Prismatic Zinogre Mail получает радужный набор материалов (skin 3)', () => {
+    const model = read('models/items/windrunner/mh_windrunner_zinogre/mh_windrunner_zinogre_shoulder_rainbow.vmdl_c')
+    const swaps = modelSkinMaterials(model, 3)
+    expect([...swaps.values()].some((v) => v.includes('rainbow'))).toBe(true)
+    const skinned = withSkin(model, 3)
+    expect(skinned).not.toBeNull()
+    expect(skinned!.length).toBeGreaterThan(0)
+  })
+
+  it('bodygroup_visibility: Sniper прячет стоковую голову (группа head → 1)', () => {
+    const sniper = read('models/heroes/sniper/sniper.vmdl_c')
+    const mask = (b: Buffer): number => {
+      const kv = readKv3(resourceBlock(b, 'DATA').data)
+      const root = kv.root.kind === 'object' ? kv.root : null
+      const held = root?.members.get('m_nDefaultMeshGroupMask')
+      return held?.kind === 'number' ? Number(numberOf(kv, held)) : -1
+    }
+    const before = mask(sniper)
+    const hidden = withBodygroups(sniper, new Map([['head', 1]]))
+    expect(hidden).not.toBeNull()
+    expect(mask(hidden!)).not.toBe(before)
+    expect(mask(hidden!)).toBe(6)
+  })
+
+  it('additional_wearable: вторая модель предмета вливается в первую', () => {
+    const belt = read('models/items/axe/demon_blood/demon_blood_belt.vmdl_c')
+    const undie = read('models/items/axe/ti9_jungle_axe/axe_ti9__undie.vmdl_c')
+    const merged = mergedModel(belt, undie)
+    expect(merged).not.toBeNull()
+    expect(modelBoneNames(merged!).size).toBeGreaterThan(modelBoneNames(belt).size)
+  })
+
+  it('particle_snapshot: снимки частиц оружия существуют под стоковыми путями', () => {
+    expect(archive!.has('particles/models/heroes/kunkka/kunkka_sword_default.vsnap_c')).toBe(true)
+    expect(archive!.has('particles/models/items/kunkka/sword_admirableadmiral/sword_admirableadmiral.vsnap_c')).toBe(true)
   })
 
   it('эмблема атаки добавляется к Windranger чистой дочерней строкой без чужого m_bEndCap', () => {

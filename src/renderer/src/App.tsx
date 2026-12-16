@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type JSX, type MouseEvent } from 'react'
-import type { AppSettings, Bootstrap, CategoryId, FavoritesPayload, InstallReport, ItemSummary, ModFolderChoice, PackConfig, UpdateCheckResult } from '@shared/types'
+import type { AppSettings, Bootstrap, CategoryId, CleanupReport, FavoritesPayload, InstallReport, ItemSummary, ModFolderChoice, PackConfig, UpdateCheckResult } from '@shared/types'
 import { WindowBar } from './components/WindowBar'
 import { Sidebar, type NavSection } from './components/Sidebar'
 import { LoadingScreen } from './components/LoadingScreen'
@@ -183,6 +183,17 @@ export default function App(): JSX.Element {
       return null
     }
   }, [refreshFavorites, toast])
+
+  const handleCleanupPaks = useCallback(async (): Promise<CleanupReport> => {
+    const report = await window.dota.cleanupPaks()
+    try {
+      const fresh = await window.dota.initialize()
+      setBoot((prev) => ({ ...fresh, updateReport: fresh.updateReport ?? prev?.updateReport ?? null }))
+    } catch { /* папки обновятся при следующем действии */ }
+    if (report.ok) toast('success', 'Лишние паки очищены', report.summary)
+    else toast('error', 'Не удалось очистить лишние паки', report.error || report.summary)
+    return report
+  }, [toast])
 
   const handleUpdateSettings = useCallback(async (patch: Partial<AppSettings>): Promise<void> => {
     try {
@@ -372,6 +383,7 @@ export default function App(): JSX.Element {
         onCheckUpdates={async () => { await handleCheckUpdates() }}
         onUpdateSettings={handleUpdateSettings}
         onPackChanged={(report) => { void refreshAfterPackChange(report) }}
+        onCleanupPaks={handleCleanupPaks}
         notify={toast}
       />
     )
