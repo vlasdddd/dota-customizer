@@ -1,0 +1,396 @@
+import { CATEGORY_BY_ID } from '../../shared/categories'
+import type { CategoryId, PackConfig, SupportLevel } from '../../shared/types'
+import { baseSlotKey, compiledPathFor, evaluateCategoryItemSupport, evaluateHeroItemSupport, type SupportOperation } from '../catalog/build'
+import type { CatalogData } from '../catalog/types'
+import type { VpkArchive } from '../game/vpk'
+import type { SoundSwap, VoiceCue } from '../game/item-sounds'
+
+export interface ConfigPlan {
+  config: PackConfig
+  category: CategoryId
+  status: 'ready' | 'partial' | 'unsupported' | 'conflict'
+  operations: SupportOperation[]
+  warnings: string[]
+  reason: string
+  /** Для ландшафта: слово из maps/dota_<word>.vpk, чья карта станет maps/dota.vpk */
+  terrainWord?: string | null
+}
+
+export interface PlannedFile {
+  target: string
+  source: string
+  kind: 'model' | 'particle' | 'image'
+  configId: string
+  configTitle: string
+  /** частицы particle_create для прикрепления к модели (particle_cfg_list) */
+  injectParticles?: string[]
+  /** модификаторы activity, снимаемые с анимаций модели (ANIM/ASEQ) */
+  stripActivities?: string[]
+  /** модели предметов из слотов без стоковой модели, вливаемые в модель-цель */
+  mergeModels?: string[]
+  /** спрятать стоковую модель слота (без мешей), т.к. модель предмета влита в тело героя */
+  hideModel?: boolean
+  /** перенумеровать последовательности под стоковую модель-цель (тело Io) */
+  renumberSequences?: boolean
+}
+
+export interface PackPlan {
+  plans: ConfigPlan[]
+  files: PlannedFile[]
+  conflicts: Array<{ target: string; owners: string[] }>
+  errors: string[]
+  warnings: string[]
+  supportedCount: number
+  unsupportedCount: number
+  /** эффекты эмблем (под героем): дочерняя частица кольца выбора героя */
+  emblemParticles: string[]
+  /** эффекты атаки эмблем: дочерняя частица к частицам атаки дальнобойных героев */
+  emblemAttackParticles: string[]
+  /** замены звуковых событий (sound/chatwheel) */
+  soundSwaps: SoundSwap[]
+  /** критерии голоса (response_criteria) для перезаписи soundevents */
+  voiceCues: VoiceCue[]
+}
+
+/** Строит файловый план для всех конфигураций пака и проверяет конфликты путей. */
+export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkArchive): PackPlan {
+  const plans: ConfigPlan[] = []
+  const emblemParticles: string[] = []
+  const emblemAttackParticles: string[] = []
+  const soundSwaps: SoundSwap[] = []
+  const voiceCues: VoiceCue[] = []
+
+  for (const config of configs) {
+    const heroKey = config.category === 'heroes'
+      ? data.heroes[config.targetId]?.key.replace(/^npc_dota_hero_/, '')
+      : null
+    for (const selection of config.selections) {
+      const item = data.items[selection.itemId]
+      if (!item) continue
+      if (config.category === 'attack-effects') {
+        for (const particle of item.apply.particleCreate || []) {
+          if (!emblemParticles.includes(particle)) emblemParticles.push(particle)
+        }
+        for (const attack of item.apply.attackEffects || []) {
+          if (!emblemAttackParticles.includes(attack)) emblemAttackParticles.push(attack)
+        }
+      }
+      for (const swap of item.apply.sounds || []) {
+        if (!soundSwaps.some((s) => s.sound === swap.from && s.as === swap.to)) {
+          soundSwaps.push({ sound: swap.from, as: swap.to })
+        }
+      }
+      const cueHeroes = item.heroIds?.length ? item.heroIds : heroKey ? [heroKey] : []
+      for (const cue of item.apply.responseCriteria || []) {
+        for (const hero of cueHeroes) {
+          if (!voiceCues.some((c) => c.hero === hero && c.key === cue.key && c.value === cue.value)) {
+            voiceCues.push({ hero, key: cue.key, value: cue.value, ...(item.apply.persona ? { whole: true } : {}) })
+          }
+        }
+      }
+    }
+    const def = CATEGORY_BY_ID[config.category]
+    if (!def) {
+      plans.push({ config, category: config.category, status: 'unsupported', operations: [], warnings: [`Неизвестная категория: ${config.category}`], reason: 'Неизвестная категория' })
+      continue
+    }
+    const operations: SupportOperation[] = []
+    const warnings: string[] = []
+    const skippedSelections: string[] = []
+
+    if (config.category === 'heroes') {
+      const hero = data.heroes[config.targetId]
+      if (!hero) {
+        plans.push({ config, category: config.category, status: 'unsupported', operations: [], warnings: ['Герой отсутствует в текущей версии каталога'], reason: 'Герой не найден в ресурсах игры' })
+        continue
+      }
+      // Обычные операции выбранных предметов (модели слотов, арканы, призывы, частицы).
+      const baseOperations: SupportOperation[] = []
+      for (const selection of config.selections) {
+        const item = data.items[selection.itemId]
+        if (!item) {
+          warnings.push(`${selection.slotLabel || selection.slot || 'Слот'}: предмет «${selection.itemName}» отсутствует в текущей сборке игры`)
+          skippedSelections.push(selection.itemId)
+          continue
+        }
+        const slot = selection.slot
+          ? hero.slots.find((s) => s.id === selection.slot)
+          : hero.slots.find((s) => s.id === item.slot)
+        if (!slot) {
+          warnings.push(`Слот «${selection.slotLabel || selection.slot || '—'}» больше не существует у героя ${hero.name}`)
+          skippedSelections.push(selection.itemId)
+          continue
+        }
+        const ev = evaluateHeroItemSupport(archive, hero, slot, item, data.unitModels)
+        if (ev.operations.length > 0) baseOperations.push(...ev.operations)
+        if (ev.level === 'none') {
+          warnings.push(`${slot.label}: ${item.name} — ${ev.notes[0] || 'установка недоступна'}`)
+          skippedSelections.push(selection.itemId)
+        } else if (ev.level === 'partial') {
+          warnings.push(`${slot.label}: ${item.name} - ${ev.notes.join('; ')}`)
+        }
+      }
+
+      // Парные эффекты particle_combined: если в конфигурации есть предмет, который их
+      // объединяет (например, аркана + одни из перчаток/плеч), подменяем источник частицы на
+      // объединённый вариант и поднимаем его выше прямых замен, чтобы он выиграл.
+      for (const selection of config.selections) {
+        const item = data.items[selection.itemId]
+        for (const combined of item?.apply.particleCombined || []) {
+          const from = compiledPathFor(combined.from)
+          const to = compiledPathFor(combined.to)
+          if (!archive.has(to)) continue
+          const match = baseOperations.find((op) => op.kind === 'particle' && (op.source === from || op.target === from))
+          if (!match) continue
+          match.source = to
+          const idx = baseOperations.indexOf(match)
+          if (idx > 0) {
+            baseOperations.splice(idx, 1)
+            baseOperations.unshift(match)
+          }
+        }
+      }
+
+      // Модификаторы анимаций activity (arcana, ti6, apex, desolation и т. п.) включены в игре
+      // надетым предметом, в том числе предметом-вещью (плащ, голова, руки). Снимаем их с клипов
+      // модели тела героя, чтобы игра выбирала соответствующие анимации, даже если сам предмет
+      // не подменяет модель тела.
+      const activityMods = [...new Set(config.selections.flatMap((sel) => data.items[sel.itemId]?.apply.activities || []))]
+      if (activityMods.length > 0) {
+        const heroModelTarget = compiledPathFor(hero.model)
+        const bodyOp = baseOperations.find((op) => op.target === heroModelTarget && op.kind === 'model')
+        if (bodyOp) {
+          bodyOp.stripActivities = [...new Set([...(bodyOp.stripActivities || []), ...activityMods])]
+        } else if (archive.has(heroModelTarget)) {
+          baseOperations.push({ target: heroModelTarget, source: heroModelTarget, kind: 'model', stripActivities: activityMods })
+        }
+      }
+
+      // Персона: выбранный persona_selector заменяет базовую модель героя, а слоты *_persona_1
+      // переносятся на стоковые пути базовых слотов (голова, плечи, спина, руки и т. д.).
+      let heroOperations = baseOperations
+      const personaSelected = config.selections.some((sel) => {
+        const it = data.items[sel.itemId]
+        return sel.slot === 'persona_selector' || it?.slot === 'persona_selector' || it?.apply.persona
+      })
+      if (personaSelected) {
+        const mapped = new Map<string, string>()
+        for (const ps of hero.slots.filter((s) => s.isPersona)) {
+          const { base } = baseSlotKey(ps.id)
+          const baseSlot = hero.slots.find((s) => s.id === base)
+          if (!baseSlot?.defaultModel) continue
+          const ownSelection = config.selections.find((s) => s.slot === ps.id)
+          const ownItem = ownSelection ? data.items[ownSelection.itemId] : null
+          const source = (ownItem ? ownItem.apply.model || ownItem.apply.summon?.model : null) || ps.defaultModel
+          if (!source) continue
+          const target = compiledPathFor(baseSlot.defaultModel)
+          const src = compiledPathFor(source)
+          if (archive.has(target) && archive.has(src)) mapped.set(target, src)
+        }
+        if (mapped.size > 0) {
+          heroOperations = baseOperations.filter((op) => !mapped.has(op.target))
+          for (const [target, source] of mapped) heroOperations.push({ target, source, kind: 'model' })
+        }
+      }
+      operations.push(...heroOperations)
+    } else {
+      if (config.category === 'terrains') {
+        const selection = config.selections[0]
+        const item = selection ? data.items[selection.itemId] : null
+        if (!selection || !item) {
+          plans.push({ config, category: config.category, status: 'unsupported', operations: [], warnings: ['Предмет ландшафта отсутствует в текущей сборке игры'], reason: 'Ландшафт не найден в каталоге' })
+        } else if (!item.apply.terrainWord) {
+          plans.push({ config, category: config.category, status: 'unsupported', operations: [], warnings: [`${item.name}: в ресурсах игры не найден map_override`], reason: 'Ландшафт не содержит карты для установки' })
+        } else {
+          plans.push({
+            config,
+            category: config.category,
+            status: 'ready',
+            operations: [],
+            warnings: [],
+            reason: 'Ландшафт будет установлен как maps/dota.vpk в языковой папке',
+            terrainWord: item.apply.terrainWord
+          })
+        }
+        continue
+      }
+      if (!def.installable) {
+        plans.push({
+          config,
+          category: config.category,
+          status: 'unsupported',
+          operations: [],
+          warnings: [def.supportNote],
+          reason: `Установка категории «${def.title}» пока не поддерживается`
+        })
+        continue
+      }
+      for (const selection of config.selections) {
+        const item = data.items[selection.itemId]
+        if (!item) {
+          warnings.push(`Предмет «${selection.itemName}» отсутствует в текущей сборке игры`)
+          skippedSelections.push(selection.itemId)
+          continue
+        }
+        const ev = evaluateCategoryItemSupport(archive, config.category, item, data.unitModels)
+        if (ev.operations.length > 0) operations.push(...ev.operations)
+        if (ev.level === 'none') {
+          warnings.push(`${item.name}: ${ev.notes[0] || 'установка недоступна'}`)
+          skippedSelections.push(selection.itemId)
+        } else if (ev.level === 'partial') {
+          warnings.push(`${item.name}: ${ev.notes.join('; ')}`)
+        }
+      }
+    }
+
+    if (operations.length === 0) {
+      plans.push({
+        config,
+        category: config.category,
+        status: 'unsupported',
+        operations: [],
+        warnings,
+        reason: warnings[0] || 'Нет операций, поддерживаемых файловой установкой'
+      })
+      continue
+    }
+    // Внутри одной конфигурации один целевой путь заменяем одним источником (первый вариант),
+    // накапливая эффекты и вливаемые модели нескольких предметов одного слота/героя.
+    // Модель предмета слота без стоковой модели (source === target, mergeModels) не должна
+    // перекрывать замену тела героя (например, аркану Planetfall у Earthshaker): она вливается
+    // уже в выбранное тело.
+    const absorb = (into: SupportOperation, from: SupportOperation): void => {
+      if (from.injectParticles?.length) {
+        into.injectParticles = [...new Set([...(into.injectParticles || []), ...from.injectParticles])]
+      }
+      if (from.stripActivities?.length) {
+        into.stripActivities = [...new Set([...(into.stripActivities || []), ...from.stripActivities])]
+      }
+      if (from.mergeModels?.length) {
+        into.mergeModels = [...new Set([...(into.mergeModels || []), ...from.mergeModels])]
+      }
+      if (from.hideModel) into.hideModel = true
+      if (from.renumberSequences) into.renumberSequences = true
+    }
+    const uniqueOperations = new Map<string, SupportOperation>()
+    for (const op of operations) {
+      const existing = uniqueOperations.get(op.target)
+      if (!existing) {
+        uniqueOperations.set(op.target, op)
+        continue
+      }
+      const existingBaseMerge = existing.source === existing.target && !!existing.mergeModels?.length
+      const opBaseMerge = op.source === op.target && !!op.mergeModels?.length
+      if (existing.source === op.source) {
+        absorb(existing, op)
+      } else if (existingBaseMerge && !opBaseMerge) {
+        // Аркана/замена тела идёт после предмета без стоковой модели: берём её модель как основу,
+        // а накопленные вливаемые модели и эффекты сохраняем.
+        existing.source = op.source
+        absorb(existing, op)
+      } else if (opBaseMerge && !existingBaseMerge) {
+        absorb(existing, op)
+      }
+    }
+    const finalOperations = [...uniqueOperations.values()]
+    const hasWarnings = warnings.length > 0 || skippedSelections.length > 0
+    plans.push({
+      config,
+      category: config.category,
+      status: hasWarnings ? 'partial' : 'ready',
+      operations: finalOperations,
+      warnings,
+      reason: hasWarnings ? warnings[0] || 'Часть предметов не установлена' : 'Все выбранные ресурсы поддерживаются'
+    })
+  }
+
+  // Конфликты: один и тот же стоковый путь заменяется разными источниками.
+  const byTarget = new Map<string, Array<{ source: string; config: ConfigPlan }>>()
+  for (const plan of plans) {
+    if (plan.status === 'unsupported') continue
+    for (const op of plan.operations) {
+      const list = byTarget.get(op.target) || []
+      list.push({ source: op.source, config: plan })
+      byTarget.set(op.target, list)
+    }
+  }
+  const conflicts: Array<{ target: string; owners: string[] }> = []
+  for (const [target, list] of byTarget) {
+    const distinct = new Set(list.map((x) => x.source))
+    if (distinct.size <= 1) continue
+    const owners = [...new Set(list.map((x) => x.config.config.title))]
+    conflicts.push({ target, owners })
+    for (const x of list) {
+      x.config.status = 'conflict'
+      x.config.warnings.push(`Конфликт: файл ${target} заменяется несколькими конфигурациями (${owners.join(', ')})`)
+    }
+  }
+
+  const files: PlannedFile[] = []
+  const seen = new Map<string, PlannedFile>()
+  for (const plan of plans) {
+    if (plan.status === 'unsupported' || plan.status === 'conflict') continue
+    for (const op of plan.operations) {
+      const existing = seen.get(op.target)
+      if (existing) {
+        if (existing.source !== op.source) continue // конфликт уже зафиксирован
+        if (op.injectParticles?.length) {
+          existing.injectParticles = [...new Set([...(existing.injectParticles || []), ...op.injectParticles])]
+        }
+        if (op.stripActivities?.length) {
+          existing.stripActivities = [...new Set([...(existing.stripActivities || []), ...op.stripActivities])]
+        }
+        if (op.mergeModels?.length) {
+          existing.mergeModels = [...new Set([...(existing.mergeModels || []), ...op.mergeModels])]
+        }
+        if (op.hideModel) existing.hideModel = true
+        if (op.renumberSequences) existing.renumberSequences = true
+        continue
+      }
+      const file: PlannedFile = {
+        target: op.target,
+        source: op.source,
+        kind: op.kind,
+        configId: plan.config.id,
+        configTitle: plan.config.title,
+        ...(op.injectParticles?.length ? { injectParticles: [...op.injectParticles] } : {}),
+        ...(op.stripActivities?.length ? { stripActivities: [...op.stripActivities] } : {}),
+        ...(op.mergeModels?.length ? { mergeModels: [...op.mergeModels] } : {}),
+        ...(op.hideModel ? { hideModel: true } : {}),
+        ...(op.renumberSequences ? { renumberSequences: true } : {})
+      }
+      seen.set(op.target, file)
+      files.push(file)
+    }
+  }
+
+  const errors: string[] = []
+  for (const c of conflicts) {
+    errors.push(`Конфликт ресурсов: ${c.target} заменяется разными предметами (${c.owners.join(' и ')}). Уберите одну из конфигураций из пака.`)
+  }
+  // Ландшафт всегда один: все террейны пишут один и тот же файл maps/dota.vpk.
+  const terrainPlans = plans.filter((p) => p.terrainWord && (p.status === 'ready' || p.status === 'partial'))
+  if (terrainPlans.length > 1) {
+    const owners = terrainPlans.map((p) => p.config.title)
+    for (const p of terrainPlans) {
+      p.status = 'conflict'
+      p.warnings.push(`Конфликт ландшафтов: в паке может быть только один ландшафт (${owners.join(', ')})`)
+    }
+    errors.push(`Конфликт ландшафтов: выберите только один из них (${owners.join(', ')}).`)
+  }
+  const warnings: string[] = []
+  for (const plan of plans) {
+    if (plan.status === 'partial') {
+      for (const w of plan.warnings) warnings.push(`${plan.config.title}: ${w}`)
+    } else if (plan.status === 'unsupported') {
+      warnings.push(`${plan.config.title}: ${plan.reason} — конфигурация пропущена`)
+    }
+  }
+  const supportedCount = plans.filter((p) => p.status === 'ready' || p.status === 'partial').length
+  const unsupportedCount = plans.filter((p) => p.status === 'unsupported' || p.status === 'conflict').length
+  return { plans, files, conflicts, errors, warnings, supportedCount, unsupportedCount, emblemParticles, emblemAttackParticles, soundSwaps, voiceCues }
+}
+
+export function supportLabel(level: SupportLevel): string {
+  return level === 'full' ? 'Поддерживается' : level === 'partial' ? 'Частично' : 'Не поддерживается'
+}

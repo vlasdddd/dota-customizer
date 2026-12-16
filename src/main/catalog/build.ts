@@ -1,0 +1,1130 @@
+import { parseKV1, kvObject, kvString, type KVObject, type KVValue } from '../game/kv1'
+import { Localization, parseLocalization } from '../game/loc'
+import type { VpkArchive } from '../game/vpk'
+import { CATEGORY_BY_ID } from '../../shared/categories'
+import { ATTR_LABELS, RARITY_LABELS } from '../../shared/categories'
+import type { Attr, CategoryId, CategoryMeta, ItemSummary, HeroSummary } from '../../shared/types'
+import { itemImageUrl, heroImageUrl, heroIconUrl } from '../../shared/categories'
+import type {
+  CatalogCategoryData,
+  CatalogData,
+  CatalogHero,
+  CatalogItem,
+  CatalogSlot,
+  EntitySwap,
+  ItemApplySource,
+  ParticleSwap
+} from './types'
+import { CATALOG_SCHEMA_VERSION } from './types'
+
+export interface BuildProgress {
+  (phase: string, message: string, percent: number): void
+}
+
+const PREFAB_LABELS: Record<string, string> = {
+  wearable: 'Косметический предмет',
+  courier: 'Курьер',
+  ward: 'Вард',
+  hud_skin: 'Скин интерфейса',
+  cursor_pack: 'Набор курсоров',
+  loading_screen: 'Экран загрузки',
+  terrain: 'Ландшафт',
+  music: 'Музыкальный пак',
+  announcer: 'Комментатор',
+  teleport_effect: 'Эффект телепортации',
+  blink_effect: 'Эффект Blink',
+  kill_effect: 'Эффект убийства',
+  streak_effect: 'Эффект серии убийств',
+  emblem: 'Эмблема',
+  radianttowers: 'Башни Света',
+  diretowers: 'Башни Тьмы',
+  radiantcreeps: 'Крипы Света',
+  direcreeps: 'Крипы Тьмы',
+  radiantsiegecreeps: 'Катапульты Света',
+  diresiegecreeps: 'Катапульты Тьмы',
+  roshan: 'Рошан',
+  tormentor: 'Терзатель',
+  ancient: 'Древние',
+  default_item: 'Стандартный предмет'
+}
+
+/** Косметика объектов карты: башни, крипы, Рошан, Терзатель и древние. */
+const STRUCTURE_PREFABS = [
+  'radianttowers', 'diretowers', 'radiantcreeps', 'direcreeps',
+  'radiantsiegecreeps', 'diresiegecreeps', 'roshan', 'tormentor', 'ancient'
+] as const
+const STRUCTURE_PREFAB_SET = new Set<string>(STRUCTURE_PREFABS)
+
+/** Стоковая частица, которую игра использует как пустой модификатор эффекта атаки. */
+const ATTACK_MODIFIER_STOCK = 'particles/econ/attack/attack_modifier_empty.vpcf'
+
+const SLOT_ORDER = [
+  'head', 'body_head', 'hair', 'shoulder', 'neck', 'arms', 'gloves',
+  'weapon', 'weapon2', 'offhand_weapon', 'offhand_weapon2', 'offhand', 'shield', 'back', 'belt', 'armor',
+  'legs', 'mount', 'tail', 'wings', 'summon', 'ambient_effects', 'ability_ultimate', 'ability2', 'ability3',
+  'ability4', 'ability1', 'voice', 'costume', 'shapeshift', 'hero_effigy', 'taunt', 'misc', 'hero_base', 'persona_selector'
+]
+
+const BASE_SLOT_LABELS: Record<string, string> = {
+  persona_selector: 'Персонаж',
+  hero_base: 'Базовый образ',
+  head: 'Голова',
+  body_head: 'Голова (базовая)',
+  hair: 'Причёска',
+  shoulder: 'Плечи',
+  neck: 'Шея',
+  arms: 'Руки',
+  gloves: 'Перчатки',
+  weapon: 'Оружие',
+  weapon2: 'Оружие II',
+  offhand_weapon: 'Второе оружие',
+  offhand_weapon2: 'Второе оружие II',
+  offhand: 'Левая рука',
+  belt: 'Пояс',
+  armor: 'Броня',
+  back: 'Спина',
+  legs: 'Ноги',
+  mount: 'Средство передвижения',
+  tail: 'Хвост',
+  wings: 'Крылья',
+  ambient_effects: 'Эффекты',
+  voice: 'Голос',
+  costume: 'Костюм',
+  misc: 'Прочее',
+  shapeshift: 'Форма',
+  hero_effigy: 'Эффигия',
+  summon: 'Призыв',
+  ability1: 'Способность 1',
+  ability2: 'Способность 2',
+  ability3: 'Способность 3',
+  ability4: 'Способность 4',
+  ability_ultimate: 'Ультимейт',
+  taunt: 'Насмешка'
+}
+
+const HERO_SUMMON_LABELS: Record<string, string> = {
+  invoker: 'Forge Spirits',
+  lone_druid: 'Spirit Bear',
+  lycan: 'Wolves',
+  beastmaster: 'Beast Companions',
+  witch_doctor: 'Death Ward',
+  shadow_shaman: 'Serpent Wards',
+  visage: 'Familiars',
+  enigma: 'Eidolons',
+  warlock: 'Infernal',
+  broodmother: 'Spiderlings',
+  furion: 'Treants',
+  meepo: 'Clones',
+  arc_warden: 'Tempest Double',
+  terrorblade: 'Reflections',
+  phantom_lancer: 'Illusions',
+  naga_siren: 'Mirror Image',
+  chaos_knight: 'Phantoms',
+  dark_seer: 'Wall of Replica',
+  morphling: 'Hybrid',
+  rubick: 'Spell Steal',
+  doom: 'Infernal',
+  elder_titan: 'Astral Spirit',
+  earth_spirit: 'Remnants',
+  brewmaster: 'Storm Brewlings',
+  keeper_of_the_light: 'Spirit Form',
+  death_prophet: 'Exorcism',
+  leshrac: 'Diabolic Edict',
+  venomancer: 'Plague Wards',
+  templar_assassin: 'Psionic Traps',
+  techies: 'Remote Mines',
+  undying: 'Tombstone Zombies',
+  winter_wyvern: 'Cursed Crown',
+  ancient_apparition: 'Ice Vortex'
+}
+
+const HERO_UNIT_DEFAULTS: Record<string, string> = {
+  invoker: 'npc_dota_invoker_forged_spirit',
+  lone_druid: 'npc_dota_lone_druid_bear',
+  lycan: 'npc_dota_lycan_wolf',
+  visage: 'npc_dota_visage_familiar',
+  shadow_shaman: 'npc_dota_shadow_shaman_ward',
+  witch_doctor: 'npc_dota_witch_doctor_death_ward',
+  beastmaster: 'npc_dota_beastmaster_boar',
+  enigma: 'npc_dota_enigma_eidolon',
+  warlock: 'npc_dota_warlock_golem',
+  broodmother: 'npc_dota_broodmother_spiderling',
+  furion: 'npc_dota_furion_treant'
+}
+
+/**
+ * Полные модели арокан, которые движок подбирает по item_slot "hero_base" без явного пути в visuals.
+ * Пути взяты из ресурсов установленной Dota 2; при сборке каталога каждый кандидат проверяется по индексу VPK.
+ */
+const ARCANA_MODEL_HINTS: Record<string, string[]> = {
+  juggernaut: ['models/heroes/juggernaut/juggernaut_arcana.vmdl'],
+  terrorblade: ['models/heroes/terrorblade/terrorblade_arcana.vmdl'],
+  nevermore: ['models/heroes/shadow_fiend/shadow_fiend_arcana.vmdl'],
+  crystal_maiden: ['models/heroes/crystal_maiden/crystal_maiden_arcana.vmdl'],
+  pudge: ['models/items/pudge/arcana/pudge_arcana_base.vmdl'],
+  earthshaker: ['models/items/earthshaker/earthshaker_arcana/earthshaker_arcana.vmdl'],
+  windrunner: ['models/items/windrunner/windrunner_arcana/wr_arcana_base.vmdl'],
+  faceless_void: ['models/items/faceless_void/faceless_void_arcana/faceless_void_arcana_base.vmdl'],
+  razor: ['models/items/razor/razor_arcana/razor_arcana.vmdl'],
+  ogre_magi: ['models/items/ogre_magi/ogre_arcana/ogre_magi_arcana.vmdl'],
+  drow_ranger: ['models/items/drow/drow_arcana/drow_arcana.vmdl'],
+  skywrath_mage: ['models/items/skywrath_mage/skywrath_arcana/skywrath_arcana.vmdl'],
+  vengefulspirit: ['models/items/vengefulspirit/vengeful_spirit_arcana/vengeful_spirit_arcana.vmdl'],
+  rubick: ['models/items/rubick/rubick_arcana/rubick_arcana_base.vmdl'],
+  spectre: ['models/items/spectre/spectre_arcana/spectre_arcana_base.vmdl'],
+  queenofpain: ['models/items/queenofpain/queenofpain_arcana/queenofpain_arcana.vmdl'],
+  skeleton_king: ['models/items/wraith_king/arcana/wraith_king_arcana.vmdl'],
+  wraith_king: ['models/items/wraith_king/arcana/wraith_king_arcana.vmdl'],
+  monkey_king: ['models/items/monkey_king/monkey_king_arcana_head/mesh/monkey_king_arcana.vmdl']
+}
+
+const ATTACK_FX_RE = /(attack|projectile)/i
+const PERSONA_RE = /_persona_(\d+)$/
+
+function normalizeSlot(raw: string): string {
+  return (raw || '').trim().toLowerCase()
+}
+
+function inferWeaponOrSlot(item: KVObject): string {
+  const name = kvString(item.name).toLowerCase()
+  const model = kvString(item.model_player).toLowerCase()
+  if (name.includes('right arm') || model.includes('right_arm')) return 'arms'
+  return 'weapon'
+}
+
+function splitPascal(value: string): string {
+  return value
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function capitalize(value: string): string {
+  return value ? value[0].toUpperCase() + value.slice(1) : value
+}
+
+function extractApply(raw: KVObject): ItemApplySource {
+  const visuals = kvObject(raw.visuals)
+  let model: string | null = null
+  const rawModel = kvString(raw.model_player).trim()
+  if (rawModel && !/error\.vmdl$/i.test(rawModel)) model = rawModel
+  if (!model && visuals) {
+    const style0 = kvObject(kvObject(visuals.styles)?.['0'])
+    const styleModel = kvString(style0?.model_player).trim()
+    if (styleModel && !/error\.vmdl$/i.test(styleModel)) model = styleModel
+  }
+  // Какой стиль предмета выбран: тот, чья модель совпадает с model_player (или стиль 0,
+  // если у предмета нет списка стилей). Модификаторы этого стиля (например, ambient
+  // Heaven-Piercing Pauldrons со style=1) относятся к выбранной модели, а не к legacy-стилю 0.
+  const normalizeModel = (value: string) => value.replace(/\\/g, '/').trim().toLowerCase().replace(/\.vmdl$/i, '').replace(/_c$/i, '')
+  let selectedStyle = '0'
+  if (visuals) {
+    const styles = kvObject(visuals.styles)
+    if (styles) {
+      const target = normalizeModel(rawModel || kvString(kvObject(styles['0'])?.model_player))
+      if (target) {
+        for (const key of Object.keys(styles)) {
+          if (!/^\d+$/.test(key)) continue
+          const style = kvObject(styles[key])
+          if (style && normalizeModel(kvString(style.model_player)) === target) {
+            selectedStyle = key
+            break
+          }
+        }
+      }
+    }
+  }
+
+  const particles: ParticleSwap[] = []
+  const particleCombined: ParticleSwap[] = []
+  const particleCreate: string[] = []
+  const attackEffects: string[] = []
+  const sounds: ParticleSwap[] = []
+  const responseCriteria: Array<{ key: string; value: string }> = []
+  const pictures: ParticleSwap[] = []
+  const activities: string[] = []
+  const entitySwaps: EntitySwap[] = []
+  const pathSwaps: ParticleSwap[] = []
+  let summon: ItemApplySource['summon'] = null
+  let courierGround: string | null = null
+  let courierFlying: string | null = null
+  let persona = false
+  let terrainWord: string | null = null
+  const unsupported: string[] = []
+  const modifierTypes: string[] = []
+  if (visuals) {
+    const keys = Object.keys(visuals)
+      .filter((k) => /^asset_modifier\d*$/.test(k))
+      .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+    for (const key of keys) {
+      const value = visuals[key]
+      // Повторяющиеся блоки "asset_modifier" разбираются как массив вариантов
+      const variants: KVValue[] = Array.isArray(value) ? value : [value]
+      for (const variant of variants) {
+        const mod = kvObject(variant)
+        if (!mod) continue
+        const type = kvString(mod.type).toLowerCase()
+        if (!type) continue
+        // Модификаторы без style и style 0 — общие/базовые; модификаторы выбранного стиля
+        // предмета (например, style 1 для модели по умолчанию) тоже относятся к нашей модели.
+        // Остальные альтернативные стили (style 2, …) не смешиваем: иначе один и тот же
+        // стоковый путь заменялся бы разными файлами внутри одного предмета.
+        const styleRaw = kvString(mod.style).trim()
+        if (styleRaw !== '' && styleRaw !== '0' && styleRaw !== selectedStyle) continue
+        modifierTypes.push(type)
+        const asset = kvString(mod.asset).trim()
+        const modifier = kvString(mod.modifier).trim()
+
+        if (type === 'particle' || type === 'particle_clientside') {
+          if (asset.startsWith('particles/') && modifier.startsWith('particles/')) {
+            particles.push({ from: asset, to: modifier })
+          } else {
+            unsupported.push(type)
+          }
+        } else if (type === 'particle_create') {
+          // Частица, которую игра создаёт на модели героя/предмета. В файловом моде её можно
+          // прикрепить к модели через particle_cfg_list (см. model-particles.ts). Частицы только
+          // для экрана загрузки (spawn_in_loadout_only=1) и частицы сущности витрины не берём.
+          const loadoutOnly = kvString(mod.spawn_in_loadout_only).trim()
+          if (asset === '' && loadoutOnly !== '1' && /^particles\/.+\.vpcf$/i.test(modifier)) {
+            if (!particleCreate.includes(modifier)) particleCreate.push(modifier)
+          }
+        } else if (type === 'particle_combined') {
+          // Парный эффект: при наличии двух предметов источник asset заменяется на modifier.
+          if (/^particles\/.+\.vpcf$/i.test(asset) && /^particles\/.+\.vpcf$/i.test(modifier)) {
+            particleCombined.push({ from: asset, to: modifier })
+          }
+        } else if (type === 'activity') {
+          // Модификатор анимаций (arcana и т. п.): в игре его включает надетый предмет.
+          // Для файловой подмены модели снимаем его с анимаций (см. model-anim.ts).
+          if (modifier) activities.push(modifier)
+        } else if (type === 'ability_icon' || type === 'icon_replacement_hero' || type === 'icon_replacement_hero_minimap') {
+          // Иконка способности / портрет героя / иконка миникарты из ресурсов игры.
+          const folders = type === 'ability_icon'
+            ? ['spellicons']
+            : type === 'icon_replacement_hero'
+              ? ['heroes', 'heroes/selection']
+              : ['heroes/icons']
+          if (asset && modifier) {
+            for (const folder of folders) {
+              const clean = (name: string) => name.trim().toLowerCase().replace(/\\/g, '/').replace(/^\/+/, '')
+              const to = `panorama/images/${folder}/${clean(asset)}_png.vtex_c`
+              const from = `panorama/images/${folder}/${clean(modifier)}_png.vtex_c`
+              if (!pictures.some((p) => p.from === from && p.to === to)) pictures.push({ from, to })
+            }
+          }
+        } else if (type === 'entity_model' || type === 'entity_clientside_model') {
+          if (asset && /\.vmdl$/i.test(modifier)) {
+            entitySwaps.push({ asset, model: modifier })
+            if (!summon && type === 'entity_model' && asset.startsWith('npc_dota_')) summon = { asset, model: modifier }
+          } else {
+            unsupported.push(type)
+          }
+        } else if (type === 'model' || type === 'hero_model_change') {
+          if (/\.vmdl$/i.test(asset) && /\.vmdl$/i.test(modifier)) pathSwaps.push({ from: asset, to: modifier })
+          else unsupported.push(type)
+        } else if (type === 'npc_material_override') {
+          if (/\.vmat$/i.test(asset) && /\.vmat$/i.test(modifier)) pathSwaps.push({ from: asset, to: modifier })
+          else unsupported.push(type)
+        } else if (type === 'courier' || type === 'courier_flying') {
+          if (/\.vmdl$/i.test(modifier)) {
+            if (type === 'courier') {
+              if (!courierGround) courierGround = modifier
+            } else if (!courierFlying) {
+              courierFlying = modifier
+            }
+          } else {
+            unsupported.push(type)
+          }
+        } else if (type === 'persona') {
+          persona = true
+        } else if (type === 'map_override') {
+          // Ландшафт: maps/dota.vmap → maps/dota_<word>.vmap; сам ландшафт ставится файлом maps/dota.vpk.
+          const match = /^maps\/dota_([a-z0-9_]+)\.vmap$/i.exec(modifier)
+          if (asset === 'maps/dota.vmap' && match) terrainWord = match[1].toLowerCase()
+        } else if (type === 'diretide_effect') {
+          // Эмблемы Diretide задают эффект атаки через asset "emblem_attack_effect".
+          // В файловом моде частица attack_modifier_* вешается дочерней к частице атаки
+          // дальнобойных героев (ProjectileModel) и дополнительно кладётся под
+          // attack_modifier_empty.vpcf.
+          if (asset === 'emblem_attack_effect' && modifier.startsWith('particles/') && /\.vpcf$/i.test(modifier)) {
+            particles.push({ from: ATTACK_MODIFIER_STOCK, to: modifier })
+            if (!attackEffects.includes(modifier)) attackEffects.push(modifier)
+          } else {
+            unsupported.push('diretide_effect')
+          }
+        } else if (type === 'sound' || type === 'chatwheel') {
+          // Звуковые события: стоковое событие (asset) должно играть событие предмета (modifier).
+          if (asset && modifier && asset !== modifier) sounds.push({ from: asset, to: modifier })
+        } else if (type === 'response_criteria') {
+          // Критерий голосовых реплик (arcana, persona и т. п.); is_target относится не к владельцу.
+          if (asset && kvString(mod.is_target).trim() !== '1') {
+            responseCriteria.push({ key: modifier || 'customresponse', value: asset })
+          }
+        } else if (type === 'entity_scale') {
+          // масштаб призыва/модели не переносится файловой заменой; считается необязательным
+        } else {
+          unsupported.push(type)
+        }
+      }
+    }
+  }
+  return {
+    model,
+    summon,
+    entitySwaps,
+    pathSwaps,
+    particles,
+    particleCombined,
+    particleCreate,
+    attackEffects: [...new Set(attackEffects)],
+    sounds,
+    responseCriteria,
+    pictures,
+    activities: [...new Set(activities)],
+    courierGround,
+    courierFlying,
+    persona,
+    terrainWord,
+    heroModelOverride: null,
+    unsupportedTypes: [...new Set(unsupported)],
+    modifierTypes
+  }
+}
+
+function resolveUnitModel(units: KVObject, asset: string): string | null {
+  for (const key of [asset, `${asset}1`, `${asset}_1`, `${asset}2`]) {
+    const unit = kvObject(units[key])
+    const model = kvString(unit?.Model).trim()
+    if (model && !/development\/invisiblebox/i.test(model)) return model
+  }
+  for (const key of Object.keys(units)) {
+    if (!key.startsWith(asset)) continue
+    const unit = kvObject(units[key])
+    const model = kvString(unit?.Model).trim()
+    if (model && !/development\/invisiblebox/i.test(model)) return model
+  }
+  return null
+}
+
+function baseSlotKey(slot: string): { base: string; persona: boolean } {
+  const m = PERSONA_RE.exec(slot)
+  if (m) return { base: slot.slice(0, m.index), persona: true }
+  return { base: slot, persona: false }
+}
+
+function slotLabelFor(heroId: string, slotId: string, defaultItemName: string, defaultType: string): string {
+  const { base, persona } = baseSlotKey(slotId)
+  let label: string
+  if (base === 'summon') {
+    label = HERO_SUMMON_LABELS[heroId] || (defaultType && defaultType !== 'Base' ? defaultType : 'Призыв')
+  } else if (base === 'ability_ultimate') {
+    if (/true form/i.test(defaultItemName)) label = 'True Form'
+    else label = BASE_SLOT_LABELS[base]
+  } else {
+    label = BASE_SLOT_LABELS[base] || (defaultType && defaultType !== 'Base' ? defaultType : splitPascal(base))
+  }
+  return persona ? `${label} · Персонаж` : label
+}
+
+function slotSortKey(slotId: string): [number, number, string] {
+  const { base, persona } = baseSlotKey(slotId)
+  const idx = SLOT_ORDER.indexOf(base)
+  return [persona ? 1 : 0, idx >= 0 ? idx : 900, slotId]
+}
+
+export interface BuildCatalogInput {
+  archive: VpkArchive
+  gameVersion: string
+  stamp: string
+  now?: number
+  onProgress?: BuildProgress
+}
+
+/** Строит каталог героев, слотов, предметов и категорий из ресурсов установленной Dota 2. */
+export function buildCatalog(input: BuildCatalogInput): CatalogData {
+  const { archive, gameVersion, stamp } = input
+  const progress = input.onProgress ?? (() => {})
+  const now = input.now ?? Date.now()
+
+  progress('localization', 'Чтение локализации Dota 2…', 8)
+  const locLayers = [
+    archive.readText('resource/localization/items_english.txt', 'utf8'),
+    archive.readText('resource/localization/dota_english.txt', 'utf8'),
+    archive.readText('resource/localization/items_russian.txt', 'utf8'),
+    archive.readText('resource/localization/dota_russian.txt', 'utf8')
+  ].filter((t): t is string => Boolean(t))
+  const ru = archive.readText('resource/localization/items_russian.txt', 'utf8')
+  const en = archive.readText('resource/localization/items_english.txt', 'utf8')
+  const dotaRu = archive.readText('resource/localization/dota_russian.txt', 'utf8')
+  const dotaEn = archive.readText('resource/localization/dota_english.txt', 'utf8')
+  const loc = new Localization(
+    [en, dotaEn, ru, dotaRu, ...locLayers]
+      .filter((t): t is string => Boolean(t))
+      .map((t) => parseLocalization(t))
+  )
+
+  progress('heroes', 'Разбор описаний героев…', 16)
+  const heroFiles = archive.list().filter((e) => /^scripts\/npc\/heroes\/npc_dota_hero_[a-z0-9_]+\.txt$/.test(e.path) && !/_base\.txt$/.test(e.path))
+  interface RawHero { id: string; key: string; heroId: number; name: string; model: string; personaModel: string | null; roles: string[]; complexity: number; attr: Attr; order: number }
+  const rawHeroes: RawHero[] = []
+  for (const file of heroFiles) {
+    const text = archive.readText(file.path, 'latin1')
+    if (!text) continue
+    const parsed = parseKV1(text)
+    const root = kvObject(parsed.DOTAHeroes)
+    if (!root) continue
+    for (const [key, value] of Object.entries(root)) {
+      if (!key.startsWith('npc_dota_hero_')) continue
+      const h = kvObject(value)
+      if (!h) continue
+      const id = key.slice('npc_dota_hero_'.length)
+      if (id === 'target_dummy' || id === 'base') continue
+      const heroId = Number.parseInt(kvString(h.HeroID, '0'), 10)
+      if (!heroId) continue
+      const model = kvString(h.Model)
+      if (!model) continue
+      const rawAttr = kvString(h.AttributePrimary)
+      const attr: Attr = rawAttr.includes('STRENGTH') ? 'str' : rawAttr.includes('AGILITY') ? 'agi' : rawAttr.includes('INTELLIGENCE') ? 'int' : 'all'
+      const roleRaw = kvString(h.Role)
+      const personaEntry = kvObject(kvObject(h.Persona)?.['1'] ?? undefined)
+      const personaModelRaw = kvString(personaEntry?.Model).trim()
+      const personaModel = personaModelRaw && !/error\.vmdl$/i.test(personaModelRaw) ? personaModelRaw : null
+      rawHeroes.push({
+        id,
+        key,
+        heroId,
+        name: kvString(h.workshop_guide_name) || capitalize(id.replace(/_/g, ' ')),
+        model,
+        personaModel,
+        roles: roleRaw ? roleRaw.split(',').map((r) => r.trim()).filter(Boolean) : [],
+        complexity: Math.min(3, Math.max(1, Number.parseInt(kvString(h.Complexity, '1'), 10) || 1)),
+        attr,
+        order: Number.parseInt(kvString(h.HeroOrderID, '9999'), 10) || 9999
+      })
+    }
+  }
+  rawHeroes.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
+
+  progress('items', 'Чтение items_game.txt (около 50 МБ)…', 24)
+  const itemsText = archive.readText('scripts/items/items_game.txt', 'latin1')
+  if (!itemsText) throw new Error('В установленной Dota 2 не найден scripts/items/items_game.txt')
+  // preserveDuplicates критичен для visuals: у эмблем и других предметов несколько блоков "asset_modifier".
+  const game = kvObject(parseKV1(itemsText, { preserveDuplicates: true }).items_game)
+  if (!game) throw new Error('Не удалось разобрать items_game.txt')
+  const rawItems = kvObject(game.items) ?? {}
+  const unitsText = archive.readText('scripts/npc/npc_units.txt', 'latin1')
+  const unitsRoot = unitsText ? kvObject(parseKV1(unitsText).DOTAUnits) ?? {} : {}
+  const unitModels: Record<string, string> = {}
+  for (const [unitKey, unitValue] of Object.entries(unitsRoot)) {
+    const unit = kvObject(unitValue)
+    const unitModel = kvString(unit?.Model).trim()
+    if (unitModel) unitModels[unitKey] = unitModel
+  }
+  progress('items', 'Построение каталога предметов…', 42)
+
+  const heroByKey = new Map<string, RawHero>()
+  for (const hero of rawHeroes) heroByKey.set(hero.key, hero)
+
+  const compiledModelPath = (p: string): string => (/\.vmdl$/i.test(p) ? p.replace(/\.vmdl$/i, '_c') : p)
+  /** Полная модель арканы для героя: подсказки + путь рядом со стоковой моделью героя. */
+  const arcanaModelFor = (hero: RawHero): string | null => {
+    const dir = hero.model.replace(/\\/g, '/').split('/').slice(0, -1).join('/')
+    const base = hero.model.replace(/\\/g, '/').split('/').pop()!.replace(/\.vmdl$/i, '')
+    const candidates = [
+      ...(ARCANA_MODEL_HINTS[hero.id] || []),
+      `${dir}/${base}_arcana.vmdl`
+    ]
+    for (const candidate of candidates) {
+      if (archive.has(compiledModelPath(candidate))) return candidate
+    }
+    return null
+  }
+
+  const catalogItems: Record<string, CatalogItem> = {}
+  function ensureItem(id: string): CatalogItem | null {
+    const existing = catalogItems[id]
+    if (existing) return existing
+    const raw = kvObject(rawItems[id])
+    if (!raw) return null
+    const prefab = kvString(raw.prefab)
+    const fallbackName = kvString(raw.name) || `Item ${id}`
+    const name = loc.resolve(kvString(raw.item_name), fallbackName) || fallbackName
+    if (!name) return null
+    const typeToken = kvString(raw.item_type_name)
+    const typeResolved = loc.resolve(typeToken, '')
+    let typeLabel = typeResolved
+    if (!typeLabel) {
+      const prefabKey = prefab === 'hud_skin' ? 'hud_skin' : prefab
+      typeLabel = PREFAB_LABELS[prefabKey] || capitalize(splitPascal(prefab || 'wearable'))
+    }
+    if (typeLabel.startsWith('#')) typeLabel = typeLabel.slice(1)
+    const rarity = (kvString(raw.item_rarity) || kvString(raw.item_quality) || 'common').toLowerCase()
+    const rarityLabel = RARITY_LABELS[rarity] || capitalize(splitPascal(rarity))
+    const rawDesc = loc.resolve(kvString(raw.item_description), '')
+    let description = rawDesc
+    if (!description || /^(default item|стандартный предмет)$/i.test(description)) {
+      description = typeLabel || PREFAB_LABELS[prefab] || 'Косметический предмет Dota 2'
+    }
+    const imageInventory = kvString(raw.image_inventory).trim() || null
+    const slot = normalizeSlot(kvString(raw.item_slot))
+    const apply = extractApply(raw)
+    if (rarity === 'arcana') {
+      const used = kvObject(raw.used_by_heroes)
+      const heroKey = used ? Object.keys(used)[0] : null
+      const rawHero = heroKey ? heroByKey.get(heroKey) : null
+      if (rawHero) apply.heroModelOverride = arcanaModelFor(rawHero)
+    }
+    const item: CatalogItem = {
+      id,
+      name,
+      description: description.slice(0, 260),
+      itemType: typeLabel,
+      slot,
+      prefab,
+      rarity,
+      rarityLabel,
+      imageInventory,
+      baseItem: kvString(raw.baseitem) === '1' || prefab === 'default_item',
+      heroIds: [],
+      apply
+    }
+    catalogItems[id] = item
+    return item
+  }
+
+  progress('slots', 'Определение слотов героев по стандартным предметам…', 52)
+  const heroSlots = new Map<string, Map<string, { defaultItemId: string; defaultItemName: string; defaultModel: string | null; defaultType: string; rawDefault: KVObject }>>()
+  for (const hero of rawHeroes) heroSlots.set(hero.id, new Map())
+
+  const itemIds = Object.keys(rawItems).sort((a, b) => Number(a) - Number(b))
+  for (const id of itemIds) {
+    const raw = kvObject(rawItems[id])
+    if (!raw || kvString(raw.prefab) !== 'default_item') continue
+    const used = kvObject(raw.used_by_heroes)
+    if (!used) continue
+    for (const heroKey of Object.keys(used)) {
+      const hero = heroByKey.get(heroKey)
+      if (!hero) continue
+      const slots = heroSlots.get(hero.id)!
+      let slot = normalizeSlot(kvString(raw.item_slot))
+      if (!slot) slot = inferWeaponOrSlot(raw)
+      if (slots.has(slot)) continue
+      const item = ensureItem(id)
+      if (!item) continue
+      // Тип слота из item_type_name (например, «Рукотворные духи»)
+      const typeResolved = loc.resolve(kvString(raw.item_type_name), '')
+      slots.set(slot, {
+        defaultItemId: id,
+        defaultItemName: item.name,
+        defaultModel: item.apply.model,
+        defaultType: typeResolved,
+        rawDefault: raw
+      })
+    }
+  }
+
+  const heroes: Record<string, CatalogHero> = {}
+  for (const hero of rawHeroes) {
+    const slotMap = heroSlots.get(hero.id)!
+    const slots: CatalogSlot[] = []
+    for (const [slotId, def] of slotMap) {
+      const { base, persona } = baseSlotKey(slotId)
+      let defaultUnitModel: string | null = null
+      if (base === 'summon') {
+        const defApply = extractApply(def.rawDefault)
+        const asset = defApply.summon?.asset || HERO_UNIT_DEFAULTS[hero.id]
+        if (asset) defaultUnitModel = resolveUnitModel(unitsRoot, asset)
+      }
+      slots.push({
+        id: slotId,
+        label: slotLabelFor(hero.id, slotId, def.defaultItemName, def.defaultType),
+        icon: base,
+        isPersona: persona,
+        defaultItemId: def.defaultItemId,
+        defaultItemName: def.defaultItemName,
+        defaultModel: def.defaultModel,
+        defaultUnitModel,
+        itemIds: []
+      })
+    }
+    slots.sort((a, b) => {
+      const ka = slotSortKey(a.id)
+      const kb = slotSortKey(b.id)
+      return ka[0] - kb[0] || ka[1] - kb[1] || ka[2].localeCompare(kb[2])
+    })
+    heroes[hero.id] = {
+      id: hero.id,
+      key: hero.key,
+      heroId: hero.heroId,
+      name: hero.name,
+      model: hero.model,
+      personaModel: hero.personaModel,
+      roles: hero.roles,
+      complexity: hero.complexity,
+      attr: hero.attr,
+      order: hero.order,
+      slots
+    }
+  }
+
+  progress('slots', 'Сопоставление косметики со слотами…', 62)
+  for (const id of itemIds) {
+    const raw = kvObject(rawItems[id])
+    if (!raw || kvString(raw.prefab) !== 'wearable') continue
+    const used = kvObject(raw.used_by_heroes)
+    if (!used) continue
+    const slot = normalizeSlot(kvString(raw.item_slot))
+    if (!slot) continue
+    for (const heroKey of Object.keys(used)) {
+      if (used[heroKey] !== '1') continue
+      const rawHero = heroByKey.get(heroKey)
+      if (!rawHero) continue
+      const hero = heroes[rawHero.id]
+      const heroSlot = hero.slots.find((s) => s.id === slot)
+      if (!heroSlot) continue
+      const item = ensureItem(id)
+      if (!item) continue
+      if (!item.heroIds.includes(rawHero.id)) item.heroIds.push(rawHero.id)
+      if (!heroSlot.itemIds.includes(id)) heroSlot.itemIds.push(id)
+    }
+  }
+  for (const hero of Object.values(heroes)) {
+    for (const slot of hero.slots) slot.itemIds.sort((a, b) => Number(a) - Number(b))
+  }
+
+  progress('items', 'Сборка категорий косметики…', 74)
+  const categoryItemIds: Record<CategoryId, string[]> = {
+    heroes: [],
+    'attack-effects': [],
+    'other-effects': [],
+    structures: [],
+    couriers: [],
+    wards: [],
+    terrains: []
+  }
+  const pushCategory = (cat: CategoryId, id: string): void => {
+    if (!categoryItemIds[cat].includes(id)) categoryItemIds[cat].push(id)
+  }
+  const prefabsByCategory: Partial<Record<CategoryId, string[]>> = {
+    'other-effects': ['teleport_effect', 'blink_effect', 'kill_effect'],
+    structures: [...STRUCTURE_PREFABS],
+    couriers: ['courier'],
+    wards: ['ward'],
+    terrains: ['terrain']
+  }
+  for (const [cat, prefabs] of Object.entries(prefabsByCategory) as Array<[CategoryId, string[]]>) {
+    for (const id of itemIds) {
+      const raw = kvObject(rawItems[id])
+      if (!raw) continue
+      if (!prefabs.includes(kvString(raw.prefab))) continue
+      if (kvString(raw.baseitem) === '1') continue
+      const item = ensureItem(id)
+      if (!item) continue
+      pushCategory(cat, id)
+    }
+  }
+  // «Эффекты атак» — только эмблемы и их эффект атаки (замена attack_modifier_empty).
+  // Эффекты атак героев остаются в карточках самих предметов героев, постройки — в «Постройках».
+  for (const id of itemIds) {
+    const raw = kvObject(rawItems[id])
+    if (!raw) continue
+    if (kvString(raw.prefab) !== 'emblem') continue
+    const apply = extractApply(raw)
+    if (!apply.particles.some((p) => p.from === ATTACK_MODIFIER_STOCK)) continue
+    ensureItem(id)
+    pushCategory('attack-effects', id)
+  }
+
+  // В каталоге остаётся только то, что реально устанавливается файлами в текущей сборке игры.
+  // Это гарантирует: любой показанный предмет можно добавить в пак и загрузить в Dota 2.
+  progress('items', 'Проверка файловой устанавливаемости предметов…', 86)
+  for (const hero of Object.values(heroes)) {
+    for (const slot of hero.slots) {
+      slot.itemIds = slot.itemIds.filter((id) => {
+        const it = catalogItems[id]
+        return Boolean(it && evaluateHeroItemSupport(archive, hero, slot, it, unitModels).operations.length > 0)
+      })
+    }
+    hero.slots = hero.slots.filter((s) => s.itemIds.length > 0)
+  }
+  for (const id of Object.keys(CATEGORY_BY_ID) as CategoryId[]) {
+    if (id === 'heroes') continue
+    categoryItemIds[id] = categoryItemIds[id].filter((itemId) => {
+      const it = catalogItems[itemId]
+      if (!it) return false
+      if (id === 'terrains') return Boolean(it.apply.terrainWord)
+      return evaluateCategoryItemSupport(archive, id, it, unitModels).operations.length > 0
+    })
+  }
+
+  const makeMeta = (id: CategoryId): CategoryMeta => {
+    const def = CATEGORY_BY_ID[id]
+    return {
+      id,
+      title: def.title,
+      tagline: def.tagline,
+      description: def.description,
+      icon: def.icon,
+      count: id === 'heroes' ? rawHeroes.length : categoryItemIds[id].length,
+      installable: def.installable,
+      supportNote: def.supportNote,
+      accent: def.accent
+    }
+  }
+  const categories = {} as Record<CategoryId, CatalogCategoryData>
+  for (const id of Object.keys(CATEGORY_BY_ID) as CategoryId[]) {
+    const meta = makeMeta(id)
+    categoryItemIds[id].sort((a, b) => (catalogItems[a]?.name || '').localeCompare(catalogItems[b]?.name || '', 'ru'))
+    categories[id] = { meta, itemIds: categoryItemIds[id] }
+  }
+
+  progress('save', 'Сохранение каталога…', 92)
+  return {
+    schemaVersion: CATALOG_SCHEMA_VERSION,
+    builtAt: now,
+    gameVersion,
+    stamp,
+    indexHash: archive.indexHash,
+    heroes,
+    heroOrder: rawHeroes.map((h) => h.id),
+    items: catalogItems,
+    unitModels,
+    categories
+  }
+}
+
+/* ---------- Проекции для интерфейса ---------- */
+
+export function heroSummaryFrom(hero: CatalogHero): HeroSummary {
+  return {
+    id: hero.id,
+    key: hero.key,
+    heroId: hero.heroId,
+    name: hero.name,
+    model: hero.model,
+    roles: hero.roles,
+    complexity: hero.complexity,
+    attr: hero.attr,
+    attrLabel: ATTR_LABELS[hero.attr],
+    imageUrl: heroImageUrl(hero.id),
+    iconUrl: heroIconUrl(hero.id)
+  }
+}
+
+export function itemExistsInGame(archive: { has(p: string): boolean }, path: string): boolean {
+  return archive.has(path)
+}
+
+export function compiledPathFor(assetPath: string): string {
+  const normalized = assetPath.trim().replace(/\\/g, '/')
+  if (/_c$/i.test(normalized)) return normalized
+  return /\.(vmdl|vpcf|vmat|vtex|vpcf)$/i.test(normalized) ? `${normalized}_c` : normalized
+}
+
+export interface SupportOperation {
+  target: string
+  source: string
+  kind: 'model' | 'particle' | 'image'
+  /** частицы particle_create, которые нужно прикрепить к записываемой модели (particle_cfg_list) */
+  injectParticles?: string[]
+  /** модификаторы activity, которые нужно снять с анимаций модели (ANIM/ASEQ) */
+  stripActivities?: string[]
+  /** модели предметов из слотов без стоковой модели, вливаемые в модель-цель (например, аркана Io) */
+  mergeModels?: string[]
+  /** заменить модель-цель на стоковую без мешей (модель предмета уже влита в тело героя) */
+  hideModel?: boolean
+  /** перенумеровать последовательности модели под стоковую модель-цель (например, тело Io) */
+  renumberSequences?: boolean
+}
+
+export interface SupportEvaluation {
+  level: 'full' | 'partial' | 'none'
+  operations: SupportOperation[]
+  notes: string[]
+}
+
+const COURIER_STOCK_GROUND = 'models/props_gameplay/donkey.vmdl'
+const COURIER_STOCK_FLYING = 'models/props_gameplay/donkey_wings.vmdl'
+
+/** Стоковая модель сущности из npc_units: точное имя, затем npc_<asset>1 / _upgraded и похожие. */
+export function resolveUnitModelFromMap(unitModels: Record<string, string>, asset: string): string | null {
+  if (!asset) return null
+  for (const key of [asset, `${asset}1`, `${asset}_1`, `${asset}2`]) {
+    const model = unitModels[key]
+    if (model && !/invisiblebox/i.test(model)) return model
+  }
+  for (const key of Object.keys(unitModels)) {
+    if (!key.startsWith(asset)) continue
+    const model = unitModels[key]
+    if (model && !/invisiblebox/i.test(model)) return model
+  }
+  return null
+}
+
+const UNSUPPORTED_LABELS: Record<string, string> = {
+  particle_create: 'дополнительный эффект создаётся игрой (particle_create)',
+  activity: 'меняет анимации (activity)',
+  sound: 'меняет звуки (sound)',
+  sound_clientside: 'меняет звуки (sound_clientside)',
+  ability_icon: 'меняет иконки способностей (ability_icon)',
+  icon_replacement_hero: 'меняет портрет героя',
+  icon_replacement_hero_minimap: 'меняет иконку на миникарте',
+  particle_snapshot: 'использует снимок частиц (particle_snapshot)',
+  particle_combined: 'составная частица (particle_combined)',
+  bodygroup_visibility: 'скрывает части модели (bodygroup_visibility)',
+  additional_wearable: 'дополнительная модель предмета (additional_wearable)',
+  model_skin: 'альтернативный скин материала (model_skin)',
+  hero_model_change: 'меняет модель героя',
+  portrait_game: 'меняет портрет в меню (portrait_game)',
+  entity_scale: 'масштаб модели (entity_scale)',
+  mvp_map_override: 'меняет сцену MVP (mvp_map_override)',
+  arcana_level: 'уровни арканы (arcana_level)',
+  response_criteria: 'реплики героя (response_criteria)',
+  chatwheel: 'фразы колеса чата (chatwheel)',
+  default_idle_expression: 'меняет анимацию ожидания',
+  buff_modifier: 'модификатор эффекта (buff_modifier)',
+  particle_control_point: 'управляет точками частиц',
+  particle_snapshot2: 'снимок частиц'
+}
+
+export function unsupportedNote(types: string[], limit = 3): string | null {
+  const unique = [...new Set(types)]
+  if (unique.length === 0) return null
+  const labels = unique.slice(0, limit).map((t) => UNSUPPORTED_LABELS[t] || t)
+  return `Не переносится файлами: ${labels.join(', ')}${unique.length > limit ? '…' : ''}`
+}
+
+/** Оценивает файловые операции для предмета героя в конкретном слоте (включая арканы, персоны и призывы). */
+export function evaluateHeroItemSupport(
+  archive: { has(p: string): boolean },
+  hero: CatalogHero,
+  slot: CatalogSlot,
+  item: CatalogItem,
+  unitModels: Record<string, string> = {}
+): SupportEvaluation {
+  const operations: SupportOperation[] = []
+  const primaryOps: SupportOperation[] = []
+  const notes: string[] = []
+  const apply = item.apply
+  const { base } = baseSlotKey(slot.id)
+  let missing = 0
+
+  const addOp = (targetRaw: string, sourceRaw: string, kind: SupportOperation['kind']): SupportOperation | null => {
+    const target = compiledPathFor(targetRaw)
+    const source = compiledPathFor(sourceRaw)
+    if (!target || !source || !archive.has(source) || !archive.has(target)) {
+      missing++
+      return null
+    }
+    if (operations.some((op) => op.target === target && op.source === source)) return null
+    const op: SupportOperation = { target, source, kind }
+    operations.push(op)
+    return op
+  }
+
+  // 1. Основная модель предмета заменяет стоковую модель слота.
+  if (apply.model && slot.defaultModel) {
+    if (item.id === '7979') {
+      // Dark Artistry Cape: материал использует hero-shader (F_DIFFUSE_WARP/F_CLOAK), который
+      // теряется при объединении модели движком, а собственная сетка плаща ломается. Поэтому
+      // вливаем модель плаща прямо в тело Invoker (сохраняя её материал и кости плаща),
+      // а стоковую модель слота прячем (без мешей) — иначе будет два плаща.
+      const heroTarget = compiledPathFor(hero.model)
+      let heroOp = operations.find((o) => o.target === heroTarget && o.kind === 'model')
+      if (!heroOp) {
+        heroOp = addOp(hero.model, hero.model, 'model') ?? undefined
+      }
+      if (heroOp) {
+        heroOp.mergeModels = [...new Set([...(heroOp.mergeModels || []), compiledPathFor(apply.model)])]
+        primaryOps.push(heroOp)
+      }
+      const slotOp = addOp(slot.defaultModel, slot.defaultModel, 'model')
+      if (slotOp) slotOp.hideModel = true
+    } else {
+      const op = addOp(slot.defaultModel, apply.model, 'model')
+      if (op) primaryOps.push(op)
+    }
+  } else if (apply.model && (base === 'hero_base' || base === 'persona_selector')) {
+    // У слота нет собственной стоковой модели (база/персона): модель предмета заменяет модель героя.
+    const op = addOp(hero.model, apply.model, 'model')
+    if (op) primaryOps.push(op)
+  } else if (apply.model && !slot.defaultModel) {
+    // У слота нет стоковой модели. У Io (wisp) предметы головы — это полная замена тела
+    // (аркана «Benevolent Companion» и другие скины): ставим модель под путь тела героя и
+    // перенумеровываем её последовательности под стоковую модель wisp, потому что сервер
+    // присылает номера анимаций стокового тела.
+    const itemModel = compiledPathFor(apply.model)
+    if (itemModel && archive.has(itemModel)) {
+      const heroTarget = compiledPathFor(hero.model)
+      const isWispBody = hero.id === 'wisp' || hero.key === 'npc_dota_hero_wisp' || /\/wisp\.vmdl$/i.test(hero.model)
+      if (isWispBody) {
+        const op = addOp(hero.model, apply.model, 'model')
+        if (op) {
+          op.renumberSequences = true
+          primaryOps.push(op)
+        } else missing++
+      } else {
+        let op = operations.find((o) => o.target === heroTarget && o.kind === 'model')
+        if (!op) {
+          op = addOp(hero.model, hero.model, 'model') ?? undefined
+        }
+        if (op) {
+          op.mergeModels = [...new Set([...(op.mergeModels || []), itemModel])]
+          primaryOps.push(op)
+        } else missing++
+      }
+    } else missing++
+  }
+
+  // 2. Персона: модель персоны из файла героя (или entity_model) заменяет базовую модель героя.
+  if (apply.persona || base === 'persona_selector') {
+    const personaModel = apply.summon?.model || hero.personaModel || apply.model
+    if (personaModel) {
+      const op = addOp(hero.model, personaModel, 'model')
+      if (op) primaryOps.push(op)
+    } else notes.push('Для персоны не найдена модель в resources героя')
+  }
+
+  // 3. Арканы: полная модель героя (эвристика по ресурсам установленной игры).
+  if (apply.heroModelOverride) {
+    const op = addOp(hero.model, apply.heroModelOverride, 'model')
+    if (op) primaryOps.push(op)
+  }
+
+  // 3b. Blades of Voth Domosh — аркана-оружие Legion Commander без общей модели тела.
+  if (item.id === '5810') {
+    const weapon = hero.slots.find((s) => s.id === 'weapon')?.defaultModel
+    const offhand = hero.slots.find((s) => s.id === 'offhand_weapon')?.defaultModel
+    if (weapon) addOp(weapon, 'models/items/legion_commander/voth_domosh/voth_domosh_polearm.vmdl', 'model')
+    if (offhand) addOp(offhand, 'models/items/legion_commander/voth_domosh/voth_domosh_sword.vmdl', 'model')
+  }
+
+  // 4. Замены сущностей: призывы, герой-сущность (Zeus/PA/Nyx), а также модели, привязанные к npc_units.
+  for (const swap of apply.entitySwaps) {
+    let target: string | null = null
+    if (swap.asset === hero.key) target = hero.model
+    else target = resolveUnitModelFromMap(unitModels, swap.asset)
+    if (target) {
+      const op = addOp(target, swap.model, 'model')
+      if (op && swap.asset === hero.key) primaryOps.push(op)
+    } else missing++
+  }
+
+  // 5. Прямые файловые замены моделей и материалов из visuals.
+  for (const swap of apply.pathSwaps) addOp(swap.from, swap.to, 'model')
+
+  // 6. Прямые замены частиц (включая particle_clientside).
+  for (const swap of apply.particles) addOp(swap.from, swap.to, 'particle')
+
+  // 6a. Иконки способностей, портреты и иконки миникарты.
+  for (const picture of apply.pictures) addOp(picture.to, picture.from, 'image')
+
+  // 6b. Модификаторы анимаций activity снимаем с модели, которая встаёт под путь героя.
+  if (apply.activities.length > 0) {
+    const heroModelTarget = compiledPathFor(hero.model)
+    for (const op of primaryOps) {
+      if (op.target === heroModelTarget) {
+        op.stripActivities = [...new Set([...(op.stripActivities || []), ...apply.activities])]
+      }
+    }
+  }
+
+  // 6c. Частицы particle_create прикрепляем к модели предмета/героя через particle_cfg_list:
+  // именно они дают огонь, свечение и прочие эффекты, которые игра создаёт для предмета.
+  if (apply.particleCreate.length > 0) {
+    const modelOps = operations.filter((op) => op.kind === 'model')
+    const targets = primaryOps.length > 0 ? [...new Set(primaryOps)] : modelOps.slice(0, 1)
+    for (const op of targets) {
+      op.injectParticles = [...new Set([...(op.injectParticles || []), ...apply.particleCreate])]
+    }
+  }
+
+  if (operations.length === 0) {
+    if (notes.length === 0) notes.push('Ни одну модель или частицу предмета нельзя заменить файлами в текущей сборке игры')
+    return { level: 'none', operations: [], notes }
+  }
+  // В каталог попадают только предметы с реальными файловыми операциями; для них установка
+  // считается полной (все необходимые модели/частицы/эффекты записываются в VPK).
+  return { level: 'full', operations, notes: [] }
+}
+
+/**
+ * Оценивает файловые операции для категории.
+ * Эмблемы в «Эффектах атак» применяются заменой attack_modifier_empty; для остальных категорий
+ * собираются все доступные замены моделей сущностей, путей и частиц.
+ */
+export function evaluateCategoryItemSupport(
+  archive: { has(p: string): boolean },
+  category: CategoryId,
+  item: CatalogItem,
+  unitModels: Record<string, string> = {}
+): SupportEvaluation {
+  const def = CATEGORY_BY_ID[category]
+  if (!def.installable) return { level: 'none', operations: [], notes: [def.supportNote] }
+  const apply = item.apply
+  if (category === 'terrains') {
+    return apply.terrainWord
+      ? { level: 'full', operations: [], notes: ['Карта ландшафта устанавливается файлом maps/dota.vpk в языковой папке'] }
+      : { level: 'none', operations: [], notes: ['В ресурсах ландшафта не найден map_override'] }
+  }
+  const operations: SupportOperation[] = []
+  const notes: string[] = []
+  let missing = 0
+  const attackOnly = category === 'attack-effects'
+
+  const addOp = (targetRaw: string, sourceRaw: string, kind: SupportOperation['kind']): void => {
+    const target = compiledPathFor(targetRaw)
+    const source = compiledPathFor(sourceRaw)
+    if (!target || !source || !archive.has(source) || !archive.has(target)) {
+      missing++
+      return
+    }
+    if (operations.some((op) => op.target === target && op.source === source)) return
+    operations.push({ target, source, kind })
+  }
+
+  if (category === 'couriers') {
+    if (apply.courierGround) addOp(COURIER_STOCK_GROUND, apply.courierGround, 'model')
+    const flying = apply.courierFlying || apply.courierGround
+    if (flying) addOp(COURIER_STOCK_FLYING, flying, 'model')
+  }
+
+  for (const swap of apply.entitySwaps) {
+    const target = resolveUnitModelFromMap(unitModels, swap.asset)
+    if (target) addOp(target, swap.model, 'model')
+    else missing++
+  }
+  for (const swap of apply.pathSwaps) addOp(swap.from, swap.to, 'model')
+  const swaps = attackOnly ? apply.particles.filter((p) => ATTACK_FX_RE.test(`${p.from} ${p.to}`)) : apply.particles
+  for (const swap of swaps) addOp(swap.from, swap.to, 'particle')
+  for (const picture of apply.pictures) addOp(picture.to, picture.from, 'image')
+
+  if (!attackOnly && apply.particleCreate.length > 0) {
+    for (const op of operations.filter((o) => o.kind === 'model')) {
+      op.injectParticles = [...new Set([...(op.injectParticles || []), ...apply.particleCreate])]
+    }
+  }
+
+  if (operations.length === 0) {
+    return { level: 'none', operations: [], notes: ['В текущей сборке игры не найдены ресурсы для файловой установки этого предмета'] }
+  }
+  // Каталог уже отфильтрован по наличию файловых операций: любую показанную конфигурацию
+  // можно установить полностью, без статуса «Частично».
+  return { level: 'full', operations, notes: [] }
+}
+
+export function makeItemSummary(item: CatalogItem, patch: Partial<ItemSummary> & { installable: SupportEvaluation['level']; supportNote: string }): ItemSummary {
+  return {
+    id: item.id,
+    name: item.name,
+    description: item.description,
+    itemType: item.itemType,
+    rarity: item.rarity,
+    rarityLabel: item.rarityLabel,
+    imageUrl: itemImageUrl(item.id),
+    ...patch
+  }
+}
+
+export { ATTACK_FX_RE, baseSlotKey }

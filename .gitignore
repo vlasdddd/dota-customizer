@@ -1,0 +1,11 @@
+node_modules/
+out/
+dist/
+release/
+build/tmp/
+.vite/
+*.log
+tests/output/
+tests/.tmp/
+.env
+.env.*

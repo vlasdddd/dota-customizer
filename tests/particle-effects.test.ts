@@ -1,0 +1,123 @@
+import { describe, it, expect } from 'vitest'
+import fs from 'node:fs'
+import { VpkArchive } from '../src/main/game/vpk'
+import { particleFacts } from '../src/main/game/particle-classify'
+import { modelAttachmentBones, modelBoneNames, withAttachments } from '../src/main/game/model-attachments'
+import { mergedModel } from '../src/main/game/model-merge'
+import { numberedAs } from '../src/main/game/model-sequences'
+import { withoutMeshes } from '../src/main/game/model-bodygroups'
+import { addParticleChildren } from '../src/main/game/model-particles'
+import { numberOf, readKv3 } from '../src/main/game/kv3'
+import { references, resourceBlock } from '../src/main/game/resource'
+
+const STOCK = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\dota 2 beta\\game\\dota\\pak01_dir.vpk'
+
+describe.skipIf(!fs.existsSync(STOCK))('эффекты предметов на реальных ресурсах Dota 2', () => {
+  const archive = fs.existsSync(STOCK) ? new VpkArchive(STOCK) : null
+  const read = (p: string) => archive!.read(p)!
+
+  it('Magus Accord: ambient рук привязан к кистям и не требует тела героя', () => {
+    const facts = particleFacts(archive!, 'particles/econ/items/invoker/invoker_ti7/invoker_ti7_bracer_ambient.vpcf')
+    expect(facts.snapshot).toBe(false)
+    expect(facts.attachments.has('attach_hand_l')).toBe(true)
+    expect(facts.attachments.has('attach_hand_r')).toBe(true)
+    const bracer = read('models/items/invoker/immortal_arms_ti7/immortal_arms_ti7.vmdl_c')
+    const bracerAtts = modelAttachmentBones(bracer)
+    expect(bracerAtts.get('attach_hand_l')).toContain('wrist_l')
+    expect(bracerAtts.get('attach_hand_r')).toContain('wrist_r')
+    const body = read('models/heroes/invoker/invoker.vmdl_c')
+    expect(modelAttachmentBones(body).has('attach_hand_l')).toBe(false)
+    expect(modelBoneNames(body).has('wrist_l')).toBe(true)
+  })
+
+  it('Dark Artistry Cape: snapshot привязан к костям плаща, attach_spine копируется на тело героя', () => {
+    const facts = particleFacts(archive!, 'particles/econ/items/invoker/invoker_ti6/invoker_ti6_cape_ambient.vpcf')
+    expect(facts.snapshot).toBe(true)
+    expect(facts.snapshotBones.has('invoker_cape_r3c0')).toBe(true)
+    expect(facts.attachments.has('attach_spine')).toBe(true)
+    const body = read('models/heroes/invoker/invoker.vmdl_c')
+    const cape = read('models/items/invoker/dark_artistry/dark_artistry_cape_model.vmdl_c')
+    expect(modelAttachmentBones(body).has('attach_spine')).toBe(false)
+    expect(modelAttachmentBones(cape).has('attach_spine')).toBe(true)
+    const copied = withAttachments(body, [{ model: cape, names: ['attach_spine'] }])
+    expect(modelAttachmentBones(copied).get('attach_spine')).toContain('spine_1')
+    expect(modelBoneNames(copied).has('spine_1')).toBe(true)
+    // Копирование идемпотентно и не дублирует точку.
+    expect(modelAttachmentBones(withAttachments(copied, [{ model: cape, names: ['attach_spine'] }])).has('attach_spine')).toBe(true)
+  })
+
+  it('копирование attach_hand_l/attach_hand_r с модели рук на тело героя сохраняет кости кистей', () => {
+    const body = read('models/heroes/invoker/invoker.vmdl_c')
+    const arms = read('models/items/invoker/immortal_arms_ti7/immortal_arms_ti7.vmdl_c')
+    const copied = withAttachments(body, [{ model: arms, names: ['attach_hand_l', 'attach_hand_r'] }])
+    const atts = modelAttachmentBones(copied)
+    expect(atts.get('attach_hand_l')).toContain('wrist_l')
+    expect(atts.get('attach_hand_r')).toContain('wrist_r')
+  })
+
+  it('Io: модель арканы ставится телом и получает нумерацию последовательностей как у wisp', () => {
+    const wisp = read('models/heroes/wisp/wisp.vmdl_c')
+    const arcana = read('models/items/io/io_ti7/io_ti7.vmdl_c')
+    const numbered = numberedAs(arcana, wisp)
+    expect(numbered).not.toBeNull()
+    const kv = readKv3(resourceBlock(numbered!, 'ASEQ').data)
+    const root = kv.root.kind === 'object' ? kv.root : null
+    const list = root?.members.get('m_localSequenceNameArray')
+    expect(list?.kind).toBe('array')
+    const names = list?.kind === 'array' ? list.items.map((x) => (x.kind === 'string' ? x.value : '')) : []
+    expect(names.length).toBe(15)
+    expect(names[1]).toBe('ti7_io_idle')
+    expect(names[4]).toBe('attack')
+    // У арканы есть собственный меш и материал — она ставится под путь тела wisp целиком.
+    expect(references(arcana).some((r) => r.includes('io_ti7.vmat'))).toBe(true)
+    const ctrl = readKv3(resourceBlock(arcana, 'CTRL').data).root
+    const em = ctrl.kind === 'object' ? ctrl.members.get('embedded_meshes') : undefined
+    const meshNames = em?.kind === 'array' ? em.items.map((x) => {
+      if (x.kind !== 'object') return ''
+      const name = x.members.get('name')
+      return name?.kind === 'string' ? name.value : ''
+    }) : []
+    expect(meshNames).toContain('io_immortal_model')
+  })
+
+  it('Dark Artistry Cape: меш плаща с материалом вливается в тело Invoker, кости плаща остаются на скелете героя', () => {
+    const body = read('models/heroes/invoker/invoker.vmdl_c')
+    const cape = read('models/items/invoker/dark_artistry/dark_artistry_cape_model.vmdl_c')
+    const merged = mergedModel(body, cape)
+    expect(merged).not.toBeNull()
+    expect(references(merged!).some((r) => r.includes('dark_artistry_cape_color.vmat'))).toBe(true)
+    expect(modelBoneNames(merged!).size).toBe(modelBoneNames(body).size)
+    const hidden = withoutMeshes(read('models/heroes/invoker/invoker_cape.vmdl_c'))
+    expect(hidden).not.toBeNull()
+    const kv = readKv3(resourceBlock(hidden!, 'DATA').data)
+    expect(kv.root.kind).toBe('object')
+    if (kv.root.kind === 'object') {
+      const held = kv.root.members.get('m_nDefaultMeshGroupMask')
+      expect(held?.kind).toBe('number')
+      if (held?.kind === 'number') expect(Number(numberOf(kv, held))).toBe(0)
+      const masks = kv.root.members.get('m_refMeshGroupMasks')
+      if (masks?.kind === 'array') {
+        for (const m of masks.items) {
+          expect(m.kind).toBe('number')
+          if (m.kind === 'number') expect(Number(numberOf(kv, m))).toBe(0)
+        }
+      }
+    }
+  })
+
+  it('эмблема атаки добавляется к Windranger чистой дочерней строкой без чужого m_bEndCap', () => {
+    const root = read('particles/units/heroes/hero_windrunner/windrunner_base_attack.vpcf_c')
+    const modifier = 'particles/econ/events/diretide_2020/attack_modifier/attack_modifier_fall20.vpcf'
+    const withChild = addParticleChildren(root, [modifier])
+    expect(withChild).not.toBeNull()
+    expect(references(withChild!).some((r) => r.toLowerCase().includes('attack_modifier_fall20'))).toBe(true)
+    const kv = readKv3(resourceBlock(withChild!, 'DATA').data)
+    const children = kv.root.kind === 'object' ? kv.root.members.get('m_Children') : undefined
+    expect(children?.kind).toBe('array')
+    if (children?.kind === 'array') {
+      const added = children.items.filter((c) => c.kind === 'object' && c.members.get('m_ChildRef')?.kind === 'string' && (c.members.get('m_ChildRef') as { value: string }).value.toLowerCase().includes('attack_modifier_fall20'))
+      expect(added.length).toBe(1)
+      expect(added[0].kind === 'object' ? [...added[0].members.keys()] : []).toEqual(['m_ChildRef'])
+    }
+  })
+})

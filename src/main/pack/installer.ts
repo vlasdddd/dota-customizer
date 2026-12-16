@@ -1,0 +1,1361 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import type { Db } from '../db'
+import type { CatalogService } from '../catalog/service'
+import { dotaIsRunning, listModPaks } from '../game/detect'
+import { buildVpk, verifyVpkBuffer, VpkArchive, type VpkWriteEntry } from '../game/vpk'
+import { addParticleChildren, withParticles } from '../game/model-particles'
+import { withSurfaceHitboxes } from '../game/model-hitboxes'
+import { particleFacts, type ParticleFacts } from '../game/particle-classify'
+import { modelAttachmentBones, modelBoneNames, withAttachments } from '../game/model-attachments'
+import { mergedModel } from '../game/model-merge'
+import { withoutMeshes } from '../game/model-bodygroups'
+import { numberedAs } from '../game/model-sequences'
+import { compiledPathFor } from '../catalog/build'
+import { asModel } from '../game/model-anim'
+import { renamed } from '../game/resource-rename'
+import { references } from '../game/resource'
+import { buildSoundEntries } from '../game/item-sounds'
+import type {
+  AppEvent,
+  CheckItem,
+  ConfigCompatibility,
+  ConfigInstallOutcome,
+  InstallReport,
+  InstalledInfo,
+  UpdateCheckResult,
+  UpdateReport
+} from '../../shared/types'
+import { planPack, type PackPlan } from './planner'
+
+const RESERVED_SLOTS = new Set([64, 65, 66, 67])
+const BACKUP_PREFIX = 'bak-'
+const MAX_BACKUPS = 8
+const TERRAIN_MAP_REL = 'maps/dota.vpk'
+const TERRAIN_MAIN_NAME = 'maps/dota.vpk'
+
+interface BackupMain {
+  pakName: string
+  pakPath: string
+  existedBefore: boolean
+  overwroteForeign: boolean
+  backupFile: string | null
+}
+
+interface BackupExtra {
+  path: string
+  role: 'terrain-map' | 'obsolete'
+  existedBefore: boolean
+  overwroteForeign: boolean
+  backupFile: string | null
+  sizeBytes: number
+  entryCount: number
+}
+
+interface BackupBootConfig {
+  path: string
+  /** Язык озвучки до того, как приложение переключило его для монтирования папки модов */
+  originalAudio: string | null
+  /** Язык, который был установлен для монтирования (russian / koreana / schinese) */
+  targetAudio: string
+  backupFile: string | null
+}
+
+interface BackupAutoexec {
+  path: string
+  existedBefore: boolean
+  backupFile: string | null
+  /** Добавляли ли мы наши строки autoexec.cfg (кольцо эмблемы и/или отключение объединения моделей) */
+  changed: boolean
+}
+
+interface BackupManifest {
+  backupId: string
+  createdAt: number
+  gameVersion: string
+  modFolder: string
+  main: BackupMain | null
+  extras: BackupExtra[]
+  /** Изменение AudioLanguage в boot.vcfg; без него Dota не монтирует dota_russian при английской озвучке */
+  bootConfig?: BackupBootConfig | null
+  /** Строка r_draw_selected_ring 1 в autoexec.cfg для показа эмблемы на кольце выбора героя */
+  autoexec?: BackupAutoexec | null
+  entries: string[]
+  configOutcomes: ConfigInstallOutcome[]
+  /* поля старых манифестов (до поддержки ландшафтов) */
+  pakName?: string
+  pakPath?: string
+  existedBefore?: boolean
+  overwroteForeign?: boolean
+  backupFile?: string | null
+}
+
+interface JournalPath {
+  path: string
+  backupFile: string | null
+  existedBefore: boolean
+}
+
+interface Journal {
+  backupId: string
+  state: 'pending' | 'applied' | 'done'
+  paths: JournalPath[]
+  createdAt: number
+  /* поля старых журналов */
+  pakPath?: string
+  existedBefore?: boolean
+  backupFile?: string | null
+}
+
+interface BackupTarget {
+  path: string
+  role: 'main' | 'terrain-map' | 'obsolete' | 'boot-config' | 'autoexec'
+  pakName?: string
+  sizeBytes: number
+  entryCount: number
+  overwroteForeign: boolean
+}
+
+const RING_MARK = '// Dota Customizer: эмблема на кольце выбора героя'
+const RING_LINE = 'r_draw_selected_ring 1'
+const COMBINE_MARK = '// Dota Customizer: не объединять модели предметов с телом героя (в матче ломались ткань и материалы)'
+const COMBINE_LINE = 'dota_combine_models 0'
+
+/** Добавляет/убирает нашу пару строк в autoexec.cfg, сохраняя остальные строки пользователя. */
+export function withRingLine(text: string, on: boolean): string {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  const lines = text.split(/\r?\n/)
+  const kept: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() === RING_MARK) {
+      if (lines[i + 1]?.trim() === RING_LINE) i++
+      continue
+    }
+    kept.push(lines[i])
+  }
+  while (kept.length && kept[kept.length - 1].trim() === '') kept.pop()
+  const theirs = kept.some((l) => /^\s*r_draw_selected_ring\s+"?1"?\s*(\/\/.*)?$/.test(l))
+  if (on && !theirs) kept.push(RING_MARK, RING_LINE)
+  return kept.length ? kept.join(eol) + eol : ''
+}
+
+/**
+ * Отключает объединение моделей предметов с телом героя через autoexec.cfg.
+ * Без этого в матче модель предмета, рассчитанная на skip_model_combine=1 (например,
+ * Dark Artistry Cape), склеивается с телом: теряется материал с переливающимся эффектом
+ * и ломается привязка к костям. В лобби такие модели рисуются отдельно, поэтому там всё видно верно.
+ */
+export function withCombineModelsLine(text: string, on: boolean): string {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  const lines = text.split(/\r?\n/)
+  const kept: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() === COMBINE_MARK) {
+      if (lines[i + 1]?.trim() === COMBINE_LINE) i++
+      continue
+    }
+    kept.push(lines[i])
+  }
+  while (kept.length && kept[kept.length - 1].trim() === '') kept.pop()
+  const theirs = kept.some((l) => /^\s*dota_combine_models\s+"?0"?\s*(\/\/.*)?$/i.test(l))
+  if (on && !theirs) kept.push(COMBINE_MARK, COMBINE_LINE)
+  return kept.length ? kept.join(eol) + eol : ''
+}
+
+export interface InstallerOptions {
+  dataDir: string
+  db: Db
+  catalog: CatalogService
+  emit: (event: AppEvent) => void
+  isDotaRunning?: () => boolean
+}
+
+function pakNameForSlot(slot: number): string {
+  return `pak${String(slot).padStart(2, '0')}_dir.vpk`
+}
+
+function isSafePakFileName(name: string): boolean {
+  return /^pak\d{2}_dir\.vpk$/i.test(name)
+}
+
+function isInside(parent: string, child: string): boolean {
+  const rel = path.relative(path.resolve(parent), path.resolve(child))
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
+}
+
+function samePath(a: string, b: string): boolean {
+  return path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
+}
+
+/** Собирает maps/dota.vpk из maps/dota_<word>.vpk: vmap переименовывается в стоковый maps/dota.vmap_c. */
+export function buildTerrainVpk(mapVpkPath: string, word: string): { buffer: Buffer; entryCount: number; entries: string[]; sizeBytes: number } {
+  if (!/^[a-z0-9_]+$/i.test(word)) throw new Error('Некорректное имя ландшафта')
+  const src = new VpkArchive(mapVpkPath)
+  try {
+    const prefix = `maps/dota_${word}`
+    const entries: VpkWriteEntry[] = []
+    for (const entry of src.list()) {
+      let target = entry.path
+      if (target.toLowerCase().startsWith(prefix)) target = `maps/dota${target.slice(prefix.length)}`
+      const data = src.read(entry.path)
+      if (!data) throw new Error(`Не удалось прочитать ${entry.path} из ${path.basename(mapVpkPath)}`)
+      entries.push({ path: target, data })
+    }
+    if (entries.length === 0) throw new Error(`Архив ландшафта ${path.basename(mapVpkPath)} пуст`)
+    const buffer = buildVpk(entries)
+    const verified = verifyVpkBuffer(buffer)
+    if (!verified.ok) throw new Error(verified.error || 'Проверка VPK ландшафта не пройдена')
+    return { buffer, entryCount: entries.length, entries: entries.map((e) => e.path), sizeBytes: buffer.length }
+  } finally {
+    src.close()
+  }
+}
+
+function writeAtomicFile(filePath: string, data: Buffer): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true })
+  const tmp = `${filePath}.tmp-${process.pid}`
+  fs.writeFileSync(tmp, data)
+  fs.renameSync(tmp, filePath)
+}
+
+/** Аккуратно меняет только AudioLanguage в boot.vcfg, сохраняя UILanguage и остальные ключи. */
+export function setBootAudioLanguage(text: string | null, audio: string): string {
+  if (!text || !/"boot"/i.test(text)) return `"boot"\n{\n\t"AudioLanguage"\t\t"${audio}"\n}\n`
+  const re = /("AudioLanguage"\s*")[^"]*(")/i
+  if (re.test(text)) return text.replace(re, `$1${audio}$2`)
+  if (/"UILanguage"\s*"[^"]*"/i.test(text)) return text.replace(/("UILanguage"\s*"[^"]*")/i, `$1\n\t"AudioLanguage"\t\t"${audio}"`)
+  return text.replace(/\}\s*$/, `\t"AudioLanguage"\t\t"${audio}"\n}\n`)
+}
+
+export class PackInstaller {
+  private readonly dataDir: string
+  private readonly db: Db
+  private readonly catalog: CatalogService
+  private readonly emit: (event: AppEvent) => void
+  private readonly runningCheck: () => boolean
+
+  constructor(opts: InstallerOptions) {
+    this.dataDir = opts.dataDir
+    this.db = opts.db
+    this.catalog = opts.catalog
+    this.emit = opts.emit
+    this.runningCheck = opts.isDotaRunning ?? dotaIsRunning
+  }
+
+  private get backupRoot(): string {
+    return path.join(this.dataDir, 'backups')
+  }
+
+  private get journalRoot(): string {
+    return path.join(this.dataDir, 'transactions')
+  }
+
+  private safeStoredPath(filePath: string): boolean {
+    if (isSafePakFileName(path.basename(filePath))) return true
+    if (path.basename(filePath).toLowerCase() === 'dota.vpk' && path.basename(path.dirname(filePath)).toLowerCase() === 'maps') return true
+    return path.basename(filePath).toLowerCase() === 'boot.vcfg' && path.basename(path.dirname(filePath)).toLowerCase() === 'cfg'
+  }
+
+  /** Откатывает незавершённые файловые операции, оставшиеся после аварийного завершения приложения. */
+  recoverPending(): string[] {
+    const notes: string[] = []
+    if (!fs.existsSync(this.journalRoot)) return notes
+    for (const name of fs.readdirSync(this.journalRoot)) {
+      if (!/^[a-z0-9-]+\.json$/i.test(name)) continue
+      const file = path.join(this.journalRoot, name)
+      try {
+        const journal = JSON.parse(fs.readFileSync(file, 'utf8')) as Journal
+        const targetPaths: JournalPath[] = Array.isArray(journal.paths)
+          ? journal.paths
+          : journal.pakPath
+            ? [{ path: journal.pakPath, backupFile: journal.backupFile ?? null, existedBefore: Boolean(journal.existedBefore) }]
+            : []
+        if (journal.state === 'done') {
+          fs.unlinkSync(file)
+          continue
+        }
+        const committed = this.db.getInstalled()
+        if (committed && committed.backupId === journal.backupId) {
+          fs.unlinkSync(file)
+          continue
+        }
+        for (const target of targetPaths) {
+          if (!this.safeStoredPath(target.path)) continue
+          if (target.existedBefore && target.backupFile && fs.existsSync(target.backupFile) && isInside(this.backupRoot, target.backupFile)) {
+            fs.mkdirSync(path.dirname(target.path), { recursive: true })
+            fs.copyFileSync(target.backupFile, target.path)
+            notes.push(`Восстановлен предыдущий файл после прерванной операции: ${target.path}`)
+          } else if (fs.existsSync(target.path)) {
+            fs.unlinkSync(target.path)
+            notes.push(`Удалён недописанный файл после прерванной операции: ${target.path}`)
+          }
+        }
+        fs.unlinkSync(file)
+      } catch {
+        notes.push(`Не удалось обработать журнал транзакции ${name}`)
+      }
+    }
+    return notes
+  }
+
+  private createBackup(targets: BackupTarget[], modFolder: string, gameVersion: string, entries: string[], outcomes: ConfigInstallOutcome[], targetAudio: string, carryBoot?: BackupBootConfig | null, carryAutoexec?: BackupAutoexec | null): { backupId: string; backupDir: string; manifest: BackupManifest } {
+    const backupId = `${BACKUP_PREFIX}${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
+    const backupDir = path.join(this.backupRoot, backupId)
+    fs.mkdirSync(backupDir, { recursive: true })
+    let main: BackupMain | null = null
+    const extras: BackupExtra[] = []
+    let bootConfig: BackupBootConfig | null = null
+    let autoexec: BackupAutoexec | null = null
+    let extraIndex = 0
+    for (const target of targets) {
+      const existedBefore = fs.existsSync(target.path)
+      let backupFile: string | null = null
+      if (target.role === 'boot-config') {
+        if (existedBefore) {
+          backupFile = path.join(backupDir, 'boot.vcfg')
+          fs.copyFileSync(target.path, backupFile)
+        }
+        const originalAudio = existedBefore ? (/"AudioLanguage"\s+"([^"]+)"/i.exec(fs.readFileSync(target.path, 'utf8'))?.[1]?.toLowerCase() ?? null) : null
+        bootConfig = { path: target.path, originalAudio, targetAudio, backupFile }
+        continue
+      }
+      if (target.role === 'autoexec') {
+        if (carryAutoexec) {
+          // Пересборка уже установленного пака: храним сведения о первоначальном autoexec
+          // пользователя, чтобы восстановление вернуло именно его (а не файл с нашими строками).
+          if (carryAutoexec.existedBefore && carryAutoexec.backupFile && fs.existsSync(carryAutoexec.backupFile)) {
+            backupFile = path.join(backupDir, 'autoexec.cfg')
+            fs.copyFileSync(carryAutoexec.backupFile, backupFile)
+          }
+          autoexec = { path: target.path, existedBefore: carryAutoexec.existedBefore, backupFile, changed: true }
+          continue
+        }
+        if (existedBefore) {
+          backupFile = path.join(backupDir, 'autoexec.cfg')
+          fs.copyFileSync(target.path, backupFile)
+        }
+        autoexec = { path: target.path, existedBefore, backupFile, changed: true }
+        continue
+      }
+      if (existedBefore) {
+        backupFile = path.join(backupDir, target.role === 'main' ? 'main.vpk' : `extra-${extraIndex++}.vpk`)
+        fs.copyFileSync(target.path, backupFile)
+      }
+      if (target.role === 'main') {
+        main = {
+          pakName: target.pakName || path.basename(target.path),
+          pakPath: target.path,
+          existedBefore,
+          overwroteForeign: target.overwroteForeign,
+          backupFile
+        }
+      } else {
+        extras.push({
+          path: target.path,
+          role: target.role === 'obsolete' ? 'obsolete' : 'terrain-map',
+          existedBefore,
+          overwroteForeign: target.overwroteForeign,
+          backupFile,
+          sizeBytes: target.sizeBytes,
+          entryCount: target.entryCount
+        })
+      }
+    }
+    // При пересборке уже установленного пака язык озвучки уже переключён; сохраняем сведения
+    // о прежнем языке, чтобы «Восстановить оригиналы» вернул именно его.
+    if (!bootConfig && carryBoot) {
+      let backupFile: string | null = null
+      if (carryBoot.backupFile && fs.existsSync(carryBoot.backupFile)) {
+        backupFile = path.join(backupDir, 'boot.vcfg')
+        fs.copyFileSync(carryBoot.backupFile, backupFile)
+      }
+      bootConfig = { path: carryBoot.path, originalAudio: carryBoot.originalAudio, targetAudio: carryBoot.targetAudio || targetAudio, backupFile }
+    }
+    const manifest: BackupManifest = {
+      backupId,
+      createdAt: Date.now(),
+      gameVersion,
+      modFolder,
+      main,
+      extras,
+      bootConfig,
+      autoexec,
+      entries,
+      configOutcomes: outcomes
+    }
+    fs.writeFileSync(path.join(backupDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8')
+    return { backupId, backupDir, manifest }
+  }
+
+  private backupManifest(backupId: string): BackupManifest | null {
+    try {
+      const manifest = JSON.parse(fs.readFileSync(path.join(this.backupRoot, backupId, 'manifest.json'), 'utf8')) as BackupManifest
+      if (!manifest.main && manifest.pakPath) {
+        manifest.main = {
+          pakName: manifest.pakName || path.basename(manifest.pakPath),
+          pakPath: manifest.pakPath,
+          existedBefore: Boolean(manifest.existedBefore),
+          overwroteForeign: Boolean(manifest.overwroteForeign),
+          backupFile: manifest.backupFile ?? null
+        }
+      }
+      if (!Array.isArray(manifest.extras)) manifest.extras = []
+      return manifest
+    } catch {
+      return null
+    }
+  }
+
+  private pruneBackups(keepBackupId: string): void {
+    try {
+      const dirs = fs.readdirSync(this.backupRoot, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && /^bak-\d+-[a-f0-9]+$/i.test(d.name))
+        .map((d) => ({ name: d.name, at: fs.statSync(path.join(this.backupRoot, d.name)).mtimeMs }))
+        .sort((a, b) => b.at - a.at)
+      let kept = 0
+      for (const dir of dirs) {
+        if (dir.name === keepBackupId || kept < MAX_BACKUPS) {
+          kept++
+          continue
+        }
+        fs.rmSync(path.join(this.backupRoot, dir.name), { recursive: true, force: true })
+      }
+    } catch { /* очистка старых резервных копий не должна ломать установку */ }
+  }
+
+  private static outcomeFromPlan(plan: PackPlan, appliedByConfig: Map<string, number>): ConfigInstallOutcome[] {
+    return plan.plans.map((p) => {
+      let status: ConfigInstallOutcome['status']
+      if (p.status === 'ready') status = 'applied'
+      else if (p.status === 'partial') status = 'partial'
+      else if (p.status === 'conflict') status = 'failed'
+      else status = 'skipped'
+      return {
+        configId: p.config.id,
+        title: p.config.title,
+        category: p.category,
+        status,
+        appliedFiles: appliedByConfig.get(p.config.id) ?? 0,
+        note: p.status === 'ready' ? 'Все выбранные ресурсы установлены' : p.reason
+      }
+    })
+  }
+
+  private fail(action: InstallReport['action'], checks: CheckItem[], error: string, plan: PackPlan | null = null, warnings: string[] = []): InstallReport {
+    this.db.addHistory(action, 'error', error)
+    return {
+      ok: false,
+      action,
+      summary: 'Операция не выполнена',
+      error,
+      checks,
+      configs: plan ? PackInstaller.outcomeFromPlan(plan, new Map()) : [],
+      warnings,
+      finishedAt: Date.now()
+    }
+  }
+
+  /** Полная проверка и применение пака: pakNN_dir.vpk для ресурсов и maps/dota.vpk для ландшафта. */
+  async install(): Promise<InstallReport> {
+    const checks: CheckItem[] = []
+    const step = (id: string, label: string, status: CheckItem['status'], detail: string): CheckItem => {
+      const item: CheckItem = { id, label, status, detail }
+      const idx = checks.findIndex((c) => c.id === id)
+      if (idx >= 0) checks[idx] = item
+      else checks.push(item)
+      this.emit({ type: 'install:step', step: item })
+      return item
+    }
+
+    step('game', 'Dota 2 и папка модов', 'pending', 'Проверяем установку игры…')
+    const detect = this.catalog.refreshDetection()
+    const info = detect.info
+    if (!info.found || !info.gameDir || !info.modFolderPath) {
+      step('game', 'Dota 2 и папка модов', 'error', 'Dota 2 не найдена. Укажите установленную игру.')
+      return this.fail('install', checks, 'Dota 2 не найдена. Установите игру или проверьте путь в настройках.')
+    }
+    const modFolder = info.modFolderPath
+    const gameRoot = path.join(detect.installDir!, 'game')
+    if (!isInside(gameRoot, modFolder)) {
+      step('game', 'Dota 2 и папка модов', 'error', 'Папка модов находится вне каталога game Dota 2')
+      return this.fail('install', checks, 'Некорректный путь папки модов')
+    }
+    step('game', 'Dota 2 и папка модов', 'ok', `Сборка ${info.version || '—'} · ${info.modFolder}`)
+
+    step('process', 'Игра не запущена', 'pending', 'Проверяем процессы Dota 2…')
+    if (this.runningCheck()) {
+      step('process', 'Игра не запущена', 'error', 'Dota 2 запущена. Закройте игру и повторите загрузку пака.')
+      return this.fail('install', checks, 'Dota 2 запущена. Закройте игру, чтобы приложение могло записать файлы мода.')
+    }
+    step('process', 'Игра не запущена', 'ok', 'dota2.exe не запущена')
+
+    step('resources', 'Ресурсы и конфигурации', 'pending', 'Читаем выбранные ресурсы…')
+    const { data, archive } = this.catalog.requireData()
+    const configs = this.db.listConfigs()
+    if (configs.length === 0) {
+      step('resources', 'Ресурсы и конфигурации', 'error', 'Пак пуст: добавьте хотя бы одну конфигурацию.')
+      return this.fail('install', checks, 'Пак пуст — сначала добавьте косметику в разделе «Создать пак».')
+    }
+    step('resources', 'Ресурсы и конфигурации', 'ok', `Конфигураций: ${configs.length} · ресурсов в игре: ${archive.size.toLocaleString('ru-RU')}`)
+
+    step('compat', 'Совместимость модификаций', 'pending', 'Сверяем слоты, источники и конфликты путей…')
+    const plan = planPack(configs, data, archive)
+    const appliedByConfig = new Map<string, number>()
+    for (const file of plan.files) appliedByConfig.set(file.configId, (appliedByConfig.get(file.configId) ?? 0) + 1)
+    if (plan.errors.length > 0) {
+      step('compat', 'Совместимость модификаций', 'error', plan.errors[0])
+      return this.fail('install', checks, plan.errors[0], plan, plan.warnings)
+    }
+    const hasMain = plan.files.length > 0
+    const terrainPlan = plan.plans.find((p) => p.terrainWord && (p.status === 'ready' || p.status === 'partial'))
+    const terrainWord = terrainPlan?.terrainWord || null
+    if (!hasMain && !terrainWord) {
+      const reason = plan.unsupportedCount > 0
+        ? 'В паке нет конфигураций, которые можно установить файлами. ' + (plan.plans.find((p) => p.status === 'unsupported')?.reason || '')
+        : 'Не найдено ни одной операции для установки.'
+      step('compat', 'Совместимость модификаций', 'error', reason)
+      return this.fail('install', checks, reason, plan, plan.warnings)
+    }
+    step(
+      'compat',
+      'Совместимость модификаций',
+      plan.unsupportedCount > 0 ? 'warn' : 'ok',
+      `Будет установлено: ${plan.supportedCount} из ${configs.length} конфигураций · файлов: ${plan.files.length}${terrainWord ? ` + карта ландшафта (${terrainWord})` : ''}${plan.unsupportedCount ? ` · пропущено: ${plan.unsupportedCount}` : ''}`
+    )
+
+    step('files', 'Файлы игры и ресурсы', 'pending', 'Проверяем наличие исходных ресурсов…')
+    const missing: string[] = []
+    for (const file of plan.files) {
+      if (!archive.has(file.source)) missing.push(`нет источника: ${file.source}`)
+      if (!archive.has(file.target)) missing.push(`нет стокового файла: ${file.target}`)
+    }
+    if (hasMain && (!fs.existsSync(path.join(info.gameDir, 'pak01_dir.vpk')) || !fs.existsSync(path.join(info.gameDir, 'pak01_000.vpk')))) {
+      missing.push('не найдены базовые архивы pak01_dir.vpk / pak01_000.vpk')
+    }
+    const mapSourcePath = terrainWord ? path.join(info.gameDir, 'maps', `dota_${terrainWord}.vpk`) : null
+    if (mapSourcePath && !fs.existsSync(mapSourcePath)) missing.push(`не найден архив ландшафта maps/dota_${terrainWord}.vpk`)
+    if (missing.length > 0) {
+      step('files', 'Файлы игры и ресурсы', 'error', missing.slice(0, 3).join('; '))
+      return this.fail('install', checks, `Проверка файлов игры не пройдена: ${missing[0]}`, plan, plan.warnings)
+    }
+    step('files', 'Файлы игры и ресурсы', 'ok', `Ресурсов найдено: ${plan.files.length}${mapSourcePath ? ` · карта maps/dota_${terrainWord}.vpk найдена` : ''}`)
+
+    const previous = this.db.getInstalled()
+    const previousModFolder = previous
+      ? previous.pakName === TERRAIN_MAIN_NAME
+        ? path.dirname(path.dirname(previous.pakPath))
+        : path.dirname(previous.pakPath)
+      : null
+    if (previous && previousModFolder && !samePath(previousModFolder, modFolder)) {
+      step('slot', 'Слот загрузки VPK', 'error', 'Ранее установленный пак находится в другой языковой папке. Сначала восстановите оригиналы в настройках.')
+      return this.fail('install', checks, 'Пак уже установлен в другую языковую папку — сначала восстановите оригиналы.')
+    }
+
+    step('slot', 'Слот загрузки VPK', 'pending', 'Подбираем свободный pakNN…')
+    let slot = 0
+    let pakName = TERRAIN_MAIN_NAME
+    let mainFinalPath: string | null = null
+    let reusedSlot = false
+    if (hasMain) {
+      if (previous && isSafePakFileName(previous.pakName) && previous.slot >= 30 && previous.slot <= 99 && !RESERVED_SLOTS.has(previous.slot)) {
+        slot = previous.slot
+        reusedSlot = true
+      } else {
+        const used = new Set(listModPaks(modFolder).map((n) => n.toLowerCase()))
+        for (let n = 30; n <= 99; n++) {
+          if (RESERVED_SLOTS.has(n)) continue
+          if (!used.has(pakNameForSlot(n).toLowerCase())) {
+            slot = n
+            break
+          }
+        }
+      }
+      if (!slot) {
+        step('slot', 'Слот загрузки VPK', 'error', 'Свободные слоты pak30–pak99 закончились.')
+        return this.fail('install', checks, 'Нет свободного слота VPK в языковой папке (pak30–pak99).')
+      }
+      pakName = pakNameForSlot(slot)
+      mainFinalPath = path.join(modFolder, pakName)
+      step('slot', 'Слот загрузки VPK', 'ok', `${pakName} → ${info.modFolder}${reusedSlot ? ' · слот переиспользуется' : ''}`)
+    } else {
+      step('slot', 'Слот загрузки VPK', 'ok', 'Только ландшафт: pakNN не требуется, карта ставится как maps/dota.vpk')
+    }
+    const mapFinalPath = terrainWord ? path.join(modFolder, 'maps', 'dota.vpk') : null
+
+    // Dota монтирует dota_<язык> только когда AudioLanguage совпадает с этим языком.
+    // При английской озвучке папка dota_russian не монтируется, поэтому на время установки
+    // переключаем AudioLanguage (как Dota 2 Mod Manager) и возвращаем прежний при восстановлении.
+    const modSuffix = (info.modFolder || '').replace(/^dota_/, '').toLowerCase()
+    const canPinLanguage = ['russian', 'koreana', 'schinese'].includes(modSuffix)
+    const bootPath = path.join(info.gameDir, 'cfg', 'boot.vcfg')
+    const bootTextBefore = fs.existsSync(bootPath) ? fs.readFileSync(bootPath, 'utf8') : null
+    const audioBefore = bootTextBefore ? (/"AudioLanguage"\s+"([^"]+)"/i.exec(bootTextBefore)?.[1]?.toLowerCase() ?? null) : null
+    const needsBootPin = canPinLanguage && audioBefore !== modSuffix
+    const bootPatchedText = needsBootPin ? setBootAudioLanguage(bootTextBefore, modSuffix) : null
+    // Эмблема на кольце выбора героя: Dota рисует кольцо только при r_draw_selected_ring 1.
+    // Модели предметов в матче: dota_combine_models 0 не даёт движку склеивать подменённую
+    // модель с телом героя (иначе теряются материалы и ломается ткань, например у плаща Invoker).
+    const autoexecPath = path.join(info.gameDir, 'cfg', 'autoexec.cfg')
+    const autoexecBefore = fs.existsSync(autoexecPath) ? fs.readFileSync(autoexecPath, 'utf8') : null
+    const autoexecBeforeText = autoexecBefore ?? ''
+    const ringOn = plan.emblemParticles.length > 0
+    const combineOn = plan.files.some((file) => file.kind === 'model')
+    const autoexecWithRing = withRingLine(autoexecBeforeText, ringOn)
+    const autoexecWanted = withCombineModelsLine(autoexecWithRing, combineOn)
+    const autoexecAfter = autoexecWanted === autoexecBeforeText ? null : autoexecWanted
+    const needsAutoexec = autoexecAfter !== null
+    if (needsAutoexec) {
+      if (autoexecWithRing !== autoexecBeforeText) {
+        step(
+          'ring',
+          'Эмблема на кольце героя',
+          'ok',
+          ringOn
+            ? 'В autoexec.cfg добавлена строка r_draw_selected_ring 1 — кольцо с эмблемой под выбранным героем будет видно'
+            : 'Строка r_draw_selected_ring удалена из autoexec.cfg — эмблема больше не выбрана'
+        )
+      }
+      if (autoexecWanted !== autoexecWithRing) {
+        step(
+          'combine',
+          'Отключение объединения моделей',
+          'ok',
+          combineOn
+            ? 'В autoexec.cfg добавлена строка dota_combine_models 0 — подменённые модели предметов рисуются целиком, со своими материалами и костями, как в лобби'
+            : 'Строка dota_combine_models удалена из autoexec.cfg — объединение моделей снова включено'
+        )
+      }
+    }
+    step(
+      'language',
+      'Монтирование языковой папки',
+      needsBootPin ? 'warn' : 'ok',
+      needsBootPin
+        ? `AudioLanguage: ${audioBefore ?? 'не задан'} → ${modSuffix} (иначе Dota не смонтирует ${info.modFolder}). При восстановлении оригиналов вернётся ${audioBefore ?? 'исходное значение'}.`
+        : `AudioLanguage = ${modSuffix} — папка ${info.modFolder} монтируется игрой`
+    )
+
+    step('vpk', 'Подготовка VPK-пакетов', 'pending', 'Собираем архивы из ресурсов игры…')
+    let vpkBuffer: Buffer | null = null
+    let vpkEntryPaths: string[] = []
+    let mapBuild: ReturnType<typeof buildTerrainVpk> | null = null
+    try {
+      if (hasMain) {
+        // Собираем итоговые записи VPK: модель может быть записана с прикреплёнными через
+        // particle_cfg_list эффектами (particle_create предмета), а эффекты эмблем добавляются
+        // ко всем базовым моделям героев, чтобы аура была под героем и его иллюзиями.
+        interface PlannedEntry {
+          source: string
+          kind: 'model' | 'particle' | 'image'
+          inject: string[]
+          children: string[]
+          strip: string[]
+          /** Attachment definitions to copy into this model before it is written. */
+          attachCopies: Array<{ from: string; names: string[] }>
+          /** Whether a particle hosted here needs surface hitboxes (C_INIT_CreateOnModel). */
+          needsSurface: boolean
+          /** Item models merged into this model (slots with no stock model, e.g. Io's arcana). */
+          mergeModels: string[]
+          /** Draw nothing at this stock slot path (item already merged into the hero body). */
+          hideModel: boolean
+          /** Number the model's sequences as the stock model at this path (Io's arcana body). */
+          renumberSequences: boolean
+        }
+        const planned = new Map<string, PlannedEntry>()
+        const ensurePlanned = (target: string, source: string, kind: PlannedEntry['kind']): PlannedEntry => {
+          const existing = planned.get(target)
+          if (existing) return existing
+          const made: PlannedEntry = { source, kind, inject: [], children: [], strip: [], attachCopies: [], needsSurface: false, mergeModels: [], hideModel: false, renumberSequences: false }
+          planned.set(target, made)
+          return made
+        }
+        const addAttachCopy = (entry: PlannedEntry, from: string, names: string[]): void => {
+          const fresh = names.map((n) => n.toLowerCase()).filter(Boolean)
+          if (!fresh.length) return
+          let row = entry.attachCopies.find((c) => c.from === from)
+          if (!row) {
+            row = { from, names: [] }
+            entry.attachCopies.push(row)
+          }
+          for (const name of fresh) if (!row.names.includes(name)) row.names.push(name)
+        }
+        const planConfigById = new Map(plan.plans.map((p) => [p.config.id, p.config]))
+        // Pass 1: files whose models are replaced or created (strip activities etc.). Doing this
+        // before particle placement lets a hero body source (an arcana base) be known already.
+        for (const file of plan.files) {
+          const entry = ensurePlanned(file.target, file.source, file.kind)
+          if (file.stripActivities?.length) {
+            entry.strip = [...new Set([...entry.strip, ...file.stripActivities])]
+          }
+          if (file.mergeModels?.length) {
+            entry.mergeModels = [...new Set([...entry.mergeModels, ...file.mergeModels])]
+          }
+          if (file.hideModel) entry.hideModel = true
+          if (file.renumberSequences) entry.renumberSequences = true
+        }
+        const factsCache = new Map<string, ParticleFacts>()
+        const snapshotBonesCache = new Map<string, string[]>()
+        const modelBytesCache = new Map<string, Buffer | null>()
+        const attachmentCache = new Map<string, Map<string, string[]>>()
+        const boneCache = new Map<string, Set<string>>()
+        const modelBytes = (p: string): Buffer | null => {
+          if (!modelBytesCache.has(p)) modelBytesCache.set(p, archive.has(p) ? archive.read(p) : null)
+          return modelBytesCache.get(p) ?? null
+        }
+        const attachmentsOf = (p: string): Map<string, string[]> => {
+          if (!attachmentCache.has(p)) attachmentCache.set(p, modelAttachmentBones(modelBytes(p)))
+          return attachmentCache.get(p)!
+        }
+        const bonesOf = (p: string): Set<string> => {
+          if (!boneCache.has(p)) boneCache.set(p, modelBoneNames(modelBytes(p)))
+          return boneCache.get(p)!
+        }
+        // Attachment `name` can be given to a host when the host already has it, or when the other
+        // model has it and the bones its influence names use exist on the host skeleton.
+        const copyable = (name: string, hostAtt: Map<string, string[]>, hostBones: Set<string>, otherAtt: Map<string, string[]>): boolean => {
+          if (hostAtt.has(name)) return true
+          const bones = otherAtt.get(name)
+          return Boolean(bones && bones.every((b) => hostBones.has(b)))
+        }
+        /**
+         * Pick where a particle_create system runs.
+         * - Snapshot systems live on the model whose skeleton holds their snapshot bones: hero body
+         *   for hero-bound snapshots (most immortal ambients), the item model for item-bound ones.
+         * - Everything else stays on the wearable model itself, where its preview configuration and
+         *   attachments were authored (e.g. Magus Accord's attach_hand_l / attach_hand_r).
+         */
+        const chooseHost = (facts: ParticleFacts, itemSource: string, heroSource: string): 'item' | 'hero' => {
+          if (!facts.snapshot) return 'item'
+          const itemBones = bonesOf(itemSource)
+          const heroBones = bonesOf(heroSource)
+          let itemCover = 0
+          let heroCover = 0
+          for (const bone of facts.snapshotBones) {
+            if (itemBones.has(bone)) itemCover++
+            if (heroBones.has(bone)) heroCover++
+          }
+          if (heroCover !== itemCover) return heroCover > itemCover ? 'hero' : 'item'
+          // Equal coverage: prefer the host that can supply all its attachment points.
+          const itemAtt = attachmentsOf(itemSource)
+          const heroAtt = attachmentsOf(heroSource)
+          let itemBad = 0
+          let heroBad = 0
+          for (const name of facts.attachments) {
+            if (!copyable(name, itemAtt, itemBones, heroAtt)) itemBad++
+            if (!copyable(name, heroAtt, heroBones, itemAtt)) heroBad++
+          }
+          return heroBad <= itemBad ? 'hero' : 'item'
+        }
+        // Pass 2: particle_create systems of each replaced item model.
+        for (const file of plan.files) {
+          const particles = file.injectParticles || []
+          if (!particles.length) continue
+          const cfg = planConfigById.get(file.configId)
+          const ownerHero = cfg?.category === 'heroes' ? data.heroes[cfg.targetId] : null
+          const heroTarget = ownerHero ? compiledPathFor(ownerHero.model) : null
+          const heroSource = heroTarget ? planned.get(heroTarget)?.source || heroTarget : null
+          const itemEntry = ensurePlanned(file.target, file.source, file.kind)
+          const itemSource = itemEntry.source
+          // A donor path may itself be replaced in this pack (e.g. Planetfall refits Earthshaker's
+          // Cosmic head): merge/read the replacement model that will actually be installed.
+          const mergeSources = (file.mergeModels || []).map((m) => planned.get(m)?.source ?? m)
+          for (const particle of particles) {
+            const facts = particleFacts(archive, particle, factsCache, snapshotBonesCache)
+            if (mergeSources.length > 0 && file.target === heroTarget) {
+              // The item model is merged into this hero body: the particle runs on the merged model,
+              // with any attachment points it needs copied from the merged item model.
+              if (!itemEntry.inject.includes(particle)) itemEntry.inject.push(particle)
+              if (facts.surface) itemEntry.needsSurface = true
+              const targetAtt = attachmentsOf(itemSource)
+              for (const sourceModel of mergeSources) {
+                const sourceAtt = attachmentsOf(sourceModel)
+                const names = [...facts.attachments].filter((name) => !targetAtt.has(name) && sourceAtt.has(name))
+                if (names.length) addAttachCopy(itemEntry, sourceModel, names)
+              }
+              continue
+            }
+            const host = heroTarget && heroSource && archive.has(heroTarget) ? chooseHost(facts, itemSource, heroSource) : 'item'
+            if (host === 'hero' && heroTarget && heroSource) {
+              const heroEntry = ensurePlanned(heroTarget, heroTarget, 'model')
+              if (!heroEntry.inject.includes(particle)) heroEntry.inject.push(particle)
+              if (facts.surface) heroEntry.needsSurface = true
+              const heroAtt = attachmentsOf(heroSource)
+              const itemAtt = attachmentsOf(itemSource)
+              const heroBones = bonesOf(heroSource)
+              const names = [...facts.attachments].filter((name) => !heroAtt.has(name) && copyable(name, heroAtt, heroBones, itemAtt))
+              if (names.length) addAttachCopy(heroEntry, itemSource, names)
+            } else {
+              if (!itemEntry.inject.includes(particle)) itemEntry.inject.push(particle)
+              if (facts.surface) itemEntry.needsSurface = true
+              if (heroSource && heroTarget) {
+                const itemAtt = attachmentsOf(itemSource)
+                const heroAtt = attachmentsOf(heroSource)
+                const itemBones = bonesOf(itemSource)
+                const names = [...facts.attachments].filter((name) => !itemAtt.has(name) && copyable(name, itemAtt, itemBones, heroAtt))
+                if (names.length) addAttachCopy(itemEntry, heroSource, names)
+                // Keep the hero body's attachment list able to resolve self_with_wearables drivers
+                // even when the particle itself runs on the wearable model.
+                const heroBones = bonesOf(heroSource)
+                const onHero = [...facts.attachments].filter((name) => !heroAtt.has(name) && copyable(name, heroAtt, heroBones, itemAtt))
+                if (onHero.length && archive.has(heroTarget)) {
+                  addAttachCopy(ensurePlanned(heroTarget, heroTarget, 'model'), itemSource, onHero)
+                }
+              }
+            }
+          }
+        }
+        if (plan.emblemParticles.length > 0) {
+          // Эмблема рисуется на кольце выбора героя: подменяем стоковую частицу кольца её копией
+          // с дочерним эффектом эмблемы (как это делают рабочие моды эмблем) — без копирования
+          // моделей всех героев.
+          const ringPath = 'particles/ui_mouseactions/selected_ring.vpcf_c'
+          if (!archive.has(ringPath)) throw new Error(`В игре не найдена частица кольца выбора ${ringPath}`)
+          const ringEntry = ensurePlanned(ringPath, ringPath, 'particle')
+          ringEntry.children.push(...plan.emblemParticles)
+        }
+        // Эффект атаки эмблемы (attack_modifier_fall20 и цветные варианты): игра не создаёт
+        // attack_modifier_empty для обычной атаки без надетого предмета, поэтому эффект вешается
+        // дочерней частицей прямо к корневой частице атаки каждого дальнобойного героя
+        // (ProjectileModel из скрипта героя). Корневая частица атаки остаётся нетронутой — так
+        // сохраняется и обычная/арканная/Desolation-атака героя.
+        if (plan.emblemAttackParticles.length > 0) {
+          for (const hero of Object.values(data.heroes)) {
+            const script = archive.readText(`scripts/npc/heroes/${hero.key}.txt`, 'latin1')
+            if (!script) continue
+            const match = /"ProjectileModel"\s+"([^"]+)"/i.exec(script)
+            if (!match) continue
+            const target = `${match[1].trim().replace(/_c$/i, '')}_c`.toLowerCase()
+            if (!archive.has(target)) continue
+            const attackEntry = ensurePlanned(target, target, 'particle')
+            attackEntry.children.push(...plan.emblemAttackParticles)
+          }
+        }
+        const heroBodyTargets = new Set<string>()
+        for (const hero of Object.values(data.heroes)) {
+          if (hero.model) heroBodyTargets.add(compiledPathFor(hero.model))
+          if (hero.personaModel) heroBodyTargets.add(compiledPathFor(hero.personaModel))
+        }
+        const entries: VpkWriteEntry[] = []
+        const frozenEntries = new Map<string, VpkWriteEntry>()
+        for (const [target, entry] of planned) {
+          let bytes = archive.read(entry.source)
+          if (!bytes) throw new Error(`Не удалось прочитать ресурс ${entry.source}`)
+          if (entry.kind === 'model' && entry.mergeModels.length > 0) {
+            const donors = [...new Set(entry.mergeModels.map((m) => planned.get(m)?.source ?? m))]
+            for (const mergeSource of donors) {
+              const donor = archive.read(mergeSource)
+              if (!donor) throw new Error(`Не удалось прочитать модель для объединения ${mergeSource}`)
+              const merged = mergedModel(bytes, donor)
+              if (!merged) throw new Error(`Не удалось объединить модель ${mergeSource} с ${target}`)
+              bytes = merged
+            }
+          }
+          // Частица-обёртка (например, эффект Desolation или объединённый эффект арканы) может
+          // ссылаться дочерней частицей на тот же стоковый путь, под который мы её кладём.
+          // Без перенаправления получилась бы бесконечная рекурсия и атака пропадала/ломалась.
+          if (entry.kind === 'particle') {
+            const targetNoC = target.replace(/_c$/i, '').toLowerCase()
+            let selfReferenced = false
+            try {
+              selfReferenced = references(bytes).some((r) => r.replace(/_c$/i, '').toLowerCase() === targetNoC)
+            } catch { /* частица без RERL — проверять нечего */ }
+            if (selfReferenced) {
+              const hash = crypto.createHash('sha1').update(target.toLowerCase()).digest('hex').slice(0, 10)
+              const base = path.posix.basename(targetNoC)
+              const frozenRef = `particles/dc_frozen/${hash}_${base}`
+              const frozenCompiled = `${frozenRef}_c`
+              if (!frozenEntries.has(frozenCompiled)) {
+                const stock = archive.read(target)
+                if (!stock) throw new Error(`Не удалось прочитать стоковую частицу ${target}`)
+                frozenEntries.set(frozenCompiled, { path: frozenCompiled, data: stock })
+              }
+              bytes = renamed(bytes, (s) => {
+                if (s.replace(/_c$/i, '').toLowerCase() !== targetNoC) return undefined
+                return /_c$/i.test(s) ? `${frozenRef}_c` : frozenRef
+              })
+            }
+          }
+          if (entry.kind === 'model' && entry.renumberSequences) {
+            const plain = archive.read(target)
+            if (plain) {
+              const renumbered = numberedAs(bytes, plain)
+              if (renumbered) bytes = renumbered
+            }
+          }
+          if (entry.hideModel && entry.kind === 'model') {
+            // Put the game's own empty model at the stock slot path: zeroing mesh masks is not
+            // enough in a real match (the slot's stock cape still appeared, stretched, next to
+            // the merged one). The invisiblebox model has no visible mesh/material at all.
+            const empty = archive.read('models/development/invisiblebox.vmdl_c')
+            bytes = empty ?? withoutMeshes(bytes) ?? bytes
+          }
+          const strip = [...new Set(entry.strip)]
+          if (strip.length > 0) {
+            try {
+              bytes = asModel(bytes, strip)
+            } catch { /* модель без читаемых ANIM/ASEQ остаётся как есть */ }
+          }
+          const particles = [...new Set(entry.inject)]
+          if (particles.length > 0) {
+            // Эффекты надетых предметов (immortal-плащи, головы, наплечники и т. п.) должны
+            // цепляться к поверхности самой вещи: без хитбоксов и флага костей частицы
+            // собираются в шаре в точке origin или дают сломанный вид. Модели тела героя уже
+            // имеют собственные хитбоксы; дополнительный набор нужен им только для эффектов
+            // с C_INIT_CreateOnModel, перенесённых на тело.
+            let baseBytes = bytes
+            if (!heroBodyTargets.has(target) || entry.needsSurface) {
+              try {
+                const boxed = withSurfaceHitboxes(bytes)
+                if (boxed) baseBytes = boxed
+              } catch { /* модель без читаемых вершин оставляем как есть */ }
+            }
+            bytes = baseBytes
+          }
+          if (entry.attachCopies.length > 0) {
+            bytes = withAttachments(bytes, entry.attachCopies.map((c) => ({ model: modelBytes(c.from), names: c.names })))
+          }
+          if (particles.length > 0) {
+            const modified = withParticles(bytes, particles)
+            if (!modified) throw new Error(`Не удалось прикрепить эффекты к модели ${target}`)
+            bytes = modified
+          }
+          const children = [...new Set(entry.children)]
+          if (children.length > 0) {
+            const modified = addParticleChildren(bytes, children)
+            if (!modified) throw new Error(`Не удалось прикрепить эффект эмблемы к частице ${target}`)
+            bytes = modified
+          }
+          entries.push({ path: target, data: bytes })
+        }
+        for (const frozen of frozenEntries.values()) entries.push(frozen)
+        if (plan.soundSwaps.length > 0 || plan.voiceCues.length > 0) {
+          const existingPaths = new Set(entries.map((e) => e.path))
+          for (const soundEntry of buildSoundEntries(archive, plan.soundSwaps, plan.voiceCues)) {
+            if (!existingPaths.has(soundEntry.path)) entries.push({ path: soundEntry.path, data: soundEntry.data })
+          }
+        }
+        vpkEntryPaths = entries.map((e) => e.path)
+        vpkBuffer = buildVpk(entries)
+        const verified = verifyVpkBuffer(vpkBuffer)
+        if (!verified.ok) throw new Error(verified.error || 'Проверка собранного VPK не пройдена')
+      }
+      if (terrainWord && terrainPlan && mapSourcePath) {
+        mapBuild = buildTerrainVpk(mapSourcePath, terrainWord)
+        appliedByConfig.set(terrainPlan.config.id, mapBuild.entryCount)
+      }
+      const parts: string[] = []
+      if (vpkBuffer) parts.push(`VPK v2 · файлов: ${vpkEntryPaths.length} · ${(vpkBuffer.length / 1024).toFixed(0)} КБ`)
+      if (mapBuild) parts.push(`ландшафт maps/dota.vpk · ${mapBuild.entryCount} файлов · ${(mapBuild.buffer.length / 1024 / 1024).toFixed(1)} МБ`)
+      step('vpk', 'Подготовка VPK-пакетов', 'ok', `${parts.join(' · ')} · CRC подтверждены`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      step('vpk', 'Подготовка VPK-пакетов', 'error', message)
+      return this.fail('install', checks, `Ошибка подготовки VPK: ${message}`, plan, plan.warnings)
+    }
+
+    const outcomes = PackInstaller.outcomeFromPlan(plan, appliedByConfig)
+    step('backup', 'Резервное копирование', 'pending', 'Сохраняем журнал и резервные копии…')
+    let backup: { backupId: string; backupDir: string; manifest: BackupManifest }
+    try {
+      const targets: BackupTarget[] = []
+      if (vpkBuffer && mainFinalPath) {
+        const existed = fs.existsSync(mainFinalPath)
+        const wasOurs = Boolean(previous && samePath(previous.pakPath, mainFinalPath))
+        targets.push({ path: mainFinalPath, role: 'main', pakName, sizeBytes: vpkBuffer.length, entryCount: vpkEntryPaths.length, overwroteForeign: existed && !wasOurs })
+      }
+      if (mapBuild && mapFinalPath) {
+        const existed = fs.existsSync(mapFinalPath)
+        const wasOurs = Boolean(previous?.extraFiles?.some((e) => samePath(e.path, mapFinalPath)))
+        targets.push({ path: mapFinalPath, role: 'terrain-map', sizeBytes: mapBuild.buffer.length, entryCount: mapBuild.entryCount, overwroteForeign: existed && !wasOurs })
+      }
+      // Файлы прошлой установки, которых больше нет в новом составе пака (например, убрали ландшафт
+      // или все hero-конфигурации): сохраняем в резервную копию и удаляем только после успешной записи.
+      const newPaths = new Set([mainFinalPath, mapFinalPath].filter((p): p is string => Boolean(p)).map((p) => path.resolve(p).toLowerCase()))
+      const oldOwned = previous ? [previous.pakPath, ...(previous.extraFiles || []).map((e) => e.path)] : []
+      for (const oldPath of [...new Set(oldOwned.map((p) => path.resolve(p).toLowerCase()))]) {
+        if (newPaths.has(oldPath) || !fs.existsSync(oldPath)) continue
+        const original = oldOwned.find((p) => path.resolve(p).toLowerCase() === oldPath)!
+        if (!this.safeStoredPath(original)) continue
+        targets.push({ path: original, role: 'obsolete', sizeBytes: 0, entryCount: 0, overwroteForeign: false })
+      }
+      if (needsBootPin) targets.push({ path: bootPath, role: 'boot-config', sizeBytes: 0, entryCount: 0, overwroteForeign: false })
+      if (needsAutoexec) targets.push({ path: autoexecPath, role: 'autoexec', sizeBytes: 0, entryCount: 0, overwroteForeign: false })
+      const previousManifest = previous ? this.backupManifest(previous.backupId) : null
+      const carryBoot = previousManifest?.bootConfig ?? null
+      const carryAutoexec = previousManifest?.autoexec ?? null
+      backup = this.createBackup(
+        targets,
+        modFolder,
+        info.version || 'unknown',
+        [...vpkEntryPaths, ...(mapBuild ? mapBuild.entries : [])],
+        outcomes,
+        canPinLanguage ? modSuffix : '',
+        carryBoot,
+        carryAutoexec
+      )
+      // Если строку кольца не меняли в этой установке, но она осталась от прошлой — сохраняем
+      // сведения, чтобы «Восстановить оригиналы» всё равно убрал её.
+      if (!backup.manifest.autoexec && previousManifest?.autoexec?.changed) {
+        backup.manifest.autoexec = { ...previousManifest.autoexec, changed: true }
+        fs.writeFileSync(path.join(backup.backupDir, 'manifest.json'), JSON.stringify(backup.manifest, null, 2), 'utf8')
+      }
+      const copied = targets.filter((t) => fs.existsSync(t.path)).length
+      step('backup', 'Резервное копирование', 'ok', `Резервная копия ${backup.backupId}${copied > 0 ? ` · сохранено файлов: ${copied}` : ' · создаётся журнал отката'}`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      step('backup', 'Резервное копирование', 'error', message)
+      return this.fail('install', checks, `Не удалось создать резервную копию: ${message}. Файлы игры не изменялись.`, plan, plan.warnings)
+    }
+
+    step('apply', 'Применение изменений', 'pending', `Запись ${hasMain ? pakName : 'maps/dota.vpk'}…`)
+    const journalFile = path.join(this.journalRoot, `${backup.backupId}.json`)
+    const journalPaths: JournalPath[] = [
+      ...(backup.manifest.main ? [{ path: backup.manifest.main.pakPath, backupFile: backup.manifest.main.backupFile, existedBefore: backup.manifest.main.existedBefore }] : []),
+      ...backup.manifest.extras.map((e) => ({ path: e.path, backupFile: e.backupFile, existedBefore: e.existedBefore })),
+      // Возвращаем boot.vcfg при откате только если меняли его в этой операции.
+      ...(needsBootPin && backup.manifest.bootConfig
+        ? [{ path: backup.manifest.bootConfig.path, backupFile: backup.manifest.bootConfig.backupFile, existedBefore: backup.manifest.bootConfig.backupFile !== null }]
+        : []),
+      ...(needsAutoexec && backup.manifest.autoexec
+        ? [{ path: backup.manifest.autoexec.path, backupFile: backup.manifest.autoexec.backupFile, existedBefore: backup.manifest.autoexec.existedBefore }]
+        : [])
+    ]
+    const journal: Journal = { backupId: backup.backupId, state: 'pending', paths: journalPaths, createdAt: Date.now() }
+    const rollback = (): void => {
+      for (const jp of journalPaths) {
+        try {
+          if (jp.existedBefore && jp.backupFile && fs.existsSync(jp.backupFile)) {
+            fs.mkdirSync(path.dirname(jp.path), { recursive: true })
+            fs.copyFileSync(jp.backupFile, jp.path)
+          } else if (fs.existsSync(jp.path)) {
+            fs.unlinkSync(jp.path)
+          }
+        } catch { /* файл мог быть занят — журнал останется для отката при следующем старте */ }
+      }
+      try { if (fs.existsSync(journalFile)) fs.unlinkSync(journalFile) } catch { /* журнал удалится при следующем старте */ }
+    }
+    let installedInfo: InstalledInfo | null = null
+    try {
+      fs.mkdirSync(this.journalRoot, { recursive: true })
+      fs.writeFileSync(journalFile, JSON.stringify(journal, null, 2), 'utf8')
+      if (bootPatchedText) writeAtomicFile(bootPath, Buffer.from(bootPatchedText, 'utf8'))
+      if (autoexecAfter !== null) writeAtomicFile(autoexecPath, Buffer.from(autoexecAfter, 'utf8'))
+      if (vpkBuffer && mainFinalPath) writeAtomicFile(mainFinalPath, vpkBuffer)
+      if (mapBuild && mapFinalPath) writeAtomicFile(mapFinalPath, mapBuild.buffer)
+      // Удаляем только собственные файлы прошлой установки, выпавшие из нового состава пака.
+      for (const extra of backup.manifest.extras) {
+        if (extra.role === 'obsolete' && fs.existsSync(extra.path)) fs.unlinkSync(extra.path)
+      }
+      const targetCrcs: Record<string, number> = {}
+      for (const target of vpkEntryPaths) {
+        const crc = archive.crc(target)
+        if (crc !== null) targetCrcs[target] = crc
+      }
+      const extraFiles: NonNullable<InstalledInfo['extraFiles']> = mapBuild && mapFinalPath
+        ? [{ path: mapFinalPath, role: 'terrain-map', sizeBytes: mapBuild.sizeBytes, entryCount: mapBuild.entryCount }]
+        : []
+      const baseInfo = {
+        fileCount: vpkEntryPaths.length + (mapBuild?.entryCount ?? 0),
+        sizeBytes: (vpkBuffer?.length ?? 0) + (mapBuild?.sizeBytes ?? 0),
+        entries: [...vpkEntryPaths, ...(mapBuild ? mapBuild.entries : [])],
+        extraFiles,
+        targetCrcs,
+        backupId: backup.backupId,
+        gameVersion: info.version || 'unknown',
+        buildStamp: archive.indexHash,
+        installedAt: Date.now(),
+        configOutcomes: outcomes
+      }
+      installedInfo = vpkBuffer && mainFinalPath
+        ? { ...baseInfo, pakName, pakPath: mainFinalPath, slot }
+        : { ...baseInfo, extraFiles: [], pakName: TERRAIN_MAIN_NAME, pakPath: mapFinalPath!, slot: 0 }
+      this.db.setInstalled(installedInfo)
+      journal.state = 'done'
+      fs.writeFileSync(journalFile, JSON.stringify(journal, null, 2), 'utf8')
+      fs.unlinkSync(journalFile)
+    } catch (error) {
+      rollback()
+      const message = error instanceof Error ? error.message : String(error)
+      step('apply', 'Применение изменений', 'error', message)
+      return this.fail('install', checks, `Не удалось применить пак: ${message}. Изменения отменены.`, plan, plan.warnings)
+    }
+    const writtenPaths = [mainFinalPath, mapFinalPath].filter((p): p is string => Boolean(p))
+    step('apply', 'Применение изменений', 'ok', `${writtenPaths.map((p) => path.basename(path.dirname(p)) === 'maps' ? 'maps/dota.vpk' : path.basename(p)).join(' и ')} записаны, запись в базе обновлена`)
+
+    step('verify', 'Проверка результата', 'pending', 'Читаем записанные файлы с диска…')
+    try {
+      let totalEntries = 0
+      if (vpkBuffer && mainFinalPath) {
+        const onDisk = fs.readFileSync(mainFinalPath)
+        const verified = verifyVpkBuffer(onDisk)
+        if (!verified.ok) throw new Error(verified.error || 'VPK на диске повреждён')
+        if (onDisk.length !== vpkBuffer.length) throw new Error('Размер pakNN на диске не совпадает с собранным VPK')
+        totalEntries += verified.entries
+      }
+      if (mapBuild && mapFinalPath) {
+        const onDisk = fs.readFileSync(mapFinalPath)
+        const verified = verifyVpkBuffer(onDisk)
+        if (!verified.ok) throw new Error(verified.error || 'VPK ландшафта на диске повреждён')
+        if (onDisk.length !== mapBuild.buffer.length) throw new Error('Размер maps/dota.vpk не совпадает с собранным VPK')
+        totalEntries += verified.entries
+      }
+      step('verify', 'Проверка результата', 'ok', `Файлов в установленных VPK: ${totalEntries} · CRC подтверждены`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      step('verify', 'Проверка результата', 'error', message)
+      rollback()
+      this.db.setInstalled(previous)
+      return this.fail('install', checks, `Проверка записанных VPK не пройдена: ${message}. Изменения отменены.`, plan, plan.warnings)
+    }
+
+    this.pruneBackups(backup.backupId)
+    const summary = `Пак загружен: ${installedInfo.pakName}${installedInfo.extraFiles?.length ? ' + maps/dota.vpk' : ''}, файлов ${installedInfo.fileCount}, конфигураций ${plan.supportedCount} из ${configs.length}${plan.unsupportedCount ? `, пропущено ${plan.unsupportedCount}` : ''}`
+    this.db.addHistory('install', 'ok', summary)
+    return {
+      ok: true,
+      action: 'install',
+      summary,
+      checks,
+      configs: outcomes,
+      warnings: plan.warnings,
+      pakName: installedInfo.pakName,
+      pakPath: installedInfo.pakPath,
+      slot: installedInfo.slot,
+      fileCount: installedInfo.fileCount,
+      totalBytes: installedInfo.sizeBytes,
+      backupId: backup.backupId,
+      finishedAt: Date.now()
+    }
+  }
+
+  /** Удаляет установленные файлы (pakNN и/или maps/dota.vpk) и возвращает оригиналы, если они были перезаписаны. */
+  async restore(): Promise<InstallReport> {
+    const checks: CheckItem[] = []
+    const step = (id: string, label: string, status: CheckItem['status'], detail: string): CheckItem => {
+      const item: CheckItem = { id, label, status, detail }
+      const idx = checks.findIndex((c) => c.id === id)
+      if (idx >= 0) checks[idx] = item
+      else checks.push(item)
+      this.emit({ type: 'install:step', step: item })
+      return item
+    }
+    const installed = this.db.getInstalled()
+    if (!installed) {
+      step('installed', 'Установленный пак', 'warn', 'Установленных пакетов нет — оригиналы игры не изменялись')
+      return { ok: true, action: 'restore', summary: 'Оригинальное состояние уже активно: установленных паков нет', checks, configs: [], warnings: [], finishedAt: Date.now() }
+    }
+    step('installed', 'Установленный пак', 'ok', `${installed.pakName}${installed.extraFiles?.length ? ' + карта ландшафта' : ''} · файлов ${installed.fileCount}`)
+    step('process', 'Игра не запущена', 'pending', 'Проверяем процессы Dota 2…')
+    if (this.runningCheck()) {
+      step('process', 'Игра не запущена', 'error', 'Dota 2 запущена. Закройте игру и повторите восстановление.')
+      return this.fail('restore', checks, 'Dota 2 запущена. Закройте игру перед восстановлением оригиналов.')
+    }
+    step('process', 'Игра не запущена', 'ok', 'dota2.exe не запущена')
+
+    const detect = this.catalog.refreshDetection()
+    const installDir = detect.installDir
+    const gameRoot = installDir ? path.join(installDir, 'game') : null
+    const modFolder = detect.info.modFolderPath
+    if (!gameRoot || !modFolder) {
+      step('remove', 'Удаление файлов пака', 'error', 'Не удалось определить папку модов Dota 2')
+      return this.fail('restore', checks, 'Не удалось определить папку модов Dota 2. Файлы не изменялись.')
+    }
+    const manifest = this.backupManifest(installed.backupId)
+    interface Removal { path: string; backupFile: string | null; restoreForeign: boolean; label: string }
+    const removals: Removal[] = []
+    if (installed.pakName === TERRAIN_MAIN_NAME) {
+      const expected = path.join(modFolder, 'maps', 'dota.vpk')
+      if (!samePath(expected, installed.pakPath)) {
+        step('remove', 'Удаление файлов пака', 'error', 'Путь карты ландшафта не прошёл проверку безопасности')
+        return this.fail('restore', checks, 'Путь карты ландшафта не прошёл проверку безопасности. Файлы не изменялись.')
+      }
+      const extra = manifest?.extras.find((e) => samePath(e.path, expected))
+      removals.push({ path: expected, backupFile: extra?.backupFile ?? null, restoreForeign: Boolean(extra?.overwroteForeign), label: 'maps/dota.vpk' })
+    } else {
+      const expected = path.join(modFolder, installed.pakName)
+      if (!isSafePakFileName(installed.pakName) || !samePath(expected, installed.pakPath)) {
+        step('remove', 'Удаление файлов пака', 'error', 'Путь установленного пака не прошёл проверку безопасности')
+        return this.fail('restore', checks, 'Путь установленного пака не прошёл проверку безопасности. Файлы не изменялись.')
+      }
+      removals.push({ path: expected, backupFile: manifest?.main?.backupFile ?? null, restoreForeign: Boolean(manifest?.main?.overwroteForeign), label: installed.pakName })
+    }
+    for (const extra of installed.extraFiles || []) {
+      const expected = path.join(modFolder, 'maps', 'dota.vpk')
+      if (extra.role !== 'terrain-map' || !samePath(expected, extra.path) || removals.some((r) => samePath(r.path, expected))) {
+        step('remove', 'Удаление файлов пака', 'error', 'Путь дополнительного файла не прошёл проверку безопасности')
+        return this.fail('restore', checks, 'Путь дополнительного файла не прошёл проверку безопасности. Файлы не изменялись.')
+      }
+      const me = manifest?.extras.find((e) => samePath(e.path, expected))
+      removals.push({ path: expected, backupFile: me?.backupFile ?? null, restoreForeign: Boolean(me?.overwroteForeign), label: 'maps/dota.vpk' })
+    }
+
+    step('remove', 'Удаление файлов пака', 'pending', `Удаляем только ${removals.map((r) => r.label).join(' и ')}…`)
+    try {
+      const done: string[] = []
+      for (const removal of removals) {
+        let text: string
+        if (fs.existsSync(removal.path)) {
+          fs.unlinkSync(removal.path)
+          if (removal.restoreForeign && removal.backupFile && fs.existsSync(removal.backupFile)) {
+            fs.copyFileSync(removal.backupFile, removal.path)
+            text = `${removal.label} удалён, оригинальный файл восстановлен из резервной копии`
+          } else {
+            text = `${removal.label} удалён; оригинальные файлы Valve не изменялись`
+          }
+        } else {
+          text = `${removal.label} уже отсутствовал; запись в базе очищена`
+        }
+        done.push(text)
+      }
+      step('remove', 'Удаление файлов пака', 'ok', done.join(' · '))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      step('remove', 'Удаление файлов пака', 'error', message)
+      return this.fail('restore', checks, `Не удалось удалить файлы пака: ${message}`)
+    }
+    // Возвращаем прежний язык озвучки, чтобы игра снова использовала исходную языковую папку.
+    const bootCfg = manifest?.bootConfig
+    if (bootCfg?.originalAudio && path.basename(bootCfg.path).toLowerCase() === 'boot.vcfg' && isInside(gameRoot, bootCfg.path)) {
+      try {
+        const currentText = fs.existsSync(bootCfg.path) ? fs.readFileSync(bootCfg.path, 'utf8') : null
+        const restoredText = setBootAudioLanguage(currentText, bootCfg.originalAudio)
+        writeAtomicFile(bootCfg.path, Buffer.from(restoredText, 'utf8'))
+        step('language', 'Возврат языка озвучки', 'ok', `AudioLanguage: ${bootCfg.targetAudio} → ${bootCfg.originalAudio}`)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        step('language', 'Возврат языка озвучки', 'warn', `Не удалось вернуть AudioLanguage=${bootCfg.originalAudio}: ${message}`)
+      }
+    }
+    // Убираем нашу строку показа кольца с эмблемой из autoexec.cfg, сохраняя остальные строки.
+    const autoCfg = manifest?.autoexec
+    if (autoCfg?.changed && path.basename(autoCfg.path).toLowerCase() === 'autoexec.cfg' && isInside(gameRoot, autoCfg.path)) {
+      try {
+        const currentText = fs.existsSync(autoCfg.path) ? fs.readFileSync(autoCfg.path, 'utf8') : ''
+        const cleaned = withCombineModelsLine(withRingLine(currentText, false), false)
+        if (cleaned !== currentText) {
+          if (cleaned === '' && !autoCfg.existedBefore) {
+            if (fs.existsSync(autoCfg.path)) fs.unlinkSync(autoCfg.path)
+          } else {
+            writeAtomicFile(autoCfg.path, Buffer.from(cleaned, 'utf8'))
+          }
+          step('ring', 'Настройки autoexec.cfg', 'ok', 'Строки r_draw_selected_ring и dota_combine_models удалены из autoexec.cfg')
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        step('ring', 'Эмблема на кольце героя', 'warn', `Не удалось очистить autoexec.cfg: ${message}`)
+      }
+    }
+    this.db.setInstalled(null)
+    const summary = `Оригинальное состояние восстановлено: ${removals.map((r) => r.label).join(' и ')} удалены${bootCfg?.originalAudio ? `; язык озвучки возвращён на ${bootCfg.originalAudio}` : ''}${autoCfg?.changed ? '; наши строки убраны из autoexec.cfg' : ''}`
+    this.db.addHistory('restore', 'ok', summary)
+    return { ok: true, action: 'restore', summary, checks, configs: [], warnings: [], finishedAt: Date.now() }
+  }
+
+  /** Ручная проверка обновлений Dota 2 (запуск из настроек или раздела пака). */
+  async checkUpdates(): Promise<UpdateCheckResult> {
+    // Важно: не переинициализируем каталог до сравнения отпечатков, иначе обновление,
+    // произошедшее после запуска приложения, «проглотится» и отчёт не построится.
+    if (!this.catalog.data) await this.catalog.initialize(false)
+    const dataBefore = this.catalog.data
+    const archiveBefore = this.catalog.archive
+    if (!dataBefore || !archiveBefore) {
+      const report: UpdateReport = {
+        checkedAt: Date.now(), changed: false, fromVersion: null, toVersion: null, rebuilt: false,
+        compatible: [], incompatible: [], notes: ['Dota 2 не найдена — проверка обновлений невозможна']
+      }
+      return { report, bootstrap: this.catalog.getBootstrap(null) }
+    }
+    this.catalog.refreshDetection()
+    const stampNow = this.catalog.currentStamp()
+    const archiveChanged = this.catalog.archiveIsStale()
+    if (!stampNow || (stampNow === dataBefore.stamp && !archiveChanged)) {
+      const report: UpdateReport = {
+        checkedAt: Date.now(), changed: false, fromVersion: dataBefore.gameVersion, toVersion: dataBefore.gameVersion,
+        rebuilt: false, compatible: [], incompatible: [], notes: ['Сборка Dota 2 не изменилась — повторная сборка не требуется']
+      }
+      return { report, bootstrap: this.catalog.getBootstrap(null) }
+    }
+    const fromVersion = dataBefore.gameVersion
+    await this.catalog.initialize(false)
+    return this.reconcileUpdate(fromVersion, true)
+  }
+
+  /**
+   * Сверяет конфигурации и установленный пак с уже перечитанным каталогом после обновления игры.
+   * Проверяются только ресурсы, затронутые модификациями (целевые пути и источники из плана).
+   */
+  async reconcileUpdate(fromVersion: string | null, markChanged = true): Promise<UpdateCheckResult> {
+    const dataAfter = this.catalog.data
+    const archiveAfter = this.catalog.archive
+    if (!dataAfter || !archiveAfter) {
+      const report: UpdateReport = {
+        checkedAt: Date.now(), changed: markChanged, fromVersion, toVersion: null, rebuilt: false,
+        compatible: [], incompatible: [], notes: ['Не удалось перечитать ресурсы обновлённой Dota 2']
+      }
+      return { report, bootstrap: this.catalog.getBootstrap(report) }
+    }
+    const toVersion = dataAfter.gameVersion
+    const configs = this.db.listConfigs()
+    const plan = planPack(configs, dataAfter, archiveAfter)
+    const compatible: ConfigCompatibility[] = []
+    const incompatible: ConfigCompatibility[] = []
+    const toEntry = (p: PackPlan['plans'][number]): ConfigCompatibility => ({
+      configId: p.config.id,
+      title: p.config.title,
+      compatible: p.status === 'ready' || p.status === 'partial',
+      reason: p.reason,
+      support: p.status === 'ready' ? 'full' : p.status === 'partial' ? 'partial' : 'none'
+    })
+    for (const p of plan.plans) {
+      const entry = toEntry(p)
+      if (entry.compatible) compatible.push(entry)
+      else incompatible.push(entry)
+    }
+
+    const installedBefore = this.db.getInstalled()
+    const notes: string[] = []
+    const changedResources: string[] = []
+    let rebuilt = false
+    if (installedBefore) {
+      for (const [target, oldCrc] of Object.entries(installedBefore.targetCrcs || {})) {
+        const nowCrc = archiveAfter.crc(target)
+        if (nowCrc === null || nowCrc !== oldCrc) changedResources.push(target)
+      }
+      for (const file of plan.files) {
+        if (!archiveAfter.has(file.source) && !changedResources.includes(file.source)) changedResources.push(file.source)
+      }
+      notes.push(`Ресурсов, затронутых модификациями и изменившихся в обновлении: ${changedResources.length}`)
+      if (plan.files.length > 0 && plan.errors.length === 0) {
+        const result = await this.install()
+        rebuilt = result.ok
+        if (result.ok) notes.push(...result.warnings)
+        else notes.push(`Не удалось пересобрать совместимые изменения: ${result.error || 'неизвестная ошибка'}`)
+      } else if (plan.errors.length > 0) {
+        notes.push(plan.errors[0])
+      } else {
+        notes.push('Совместимых конфигураций для пересборки пака нет — установленный пак не изменён')
+      }
+    } else {
+      notes.push('Пак ещё не загружался в Dota 2 — пересборка не требуется, каталог обновлён')
+    }
+    notes.push(`Сборка Dota 2: ${fromVersion || '—'} → ${toVersion}`)
+    const report: UpdateReport = {
+      checkedAt: Date.now(),
+      changed: markChanged,
+      fromVersion,
+      toVersion,
+      rebuilt,
+      compatible,
+      incompatible,
+      notes
+    }
+    this.catalog.rebuiltOnLastInit = false
+    this.catalog.lastUpdateReport = report
+    this.db.setMeta('lastUpdateCheck', String(report.checkedAt))
+    this.db.addHistory('update', rebuilt ? 'ok' : 'info', `Dota 2 ${fromVersion || '—'} → ${toVersion}; совместимо ${compatible.length}, несовместимо ${incompatible.length}`)
+    return { report, bootstrap: this.catalog.getBootstrap(report) }
+  }
+}
+
+export { isSafePakFileName, pakNameForSlot }
