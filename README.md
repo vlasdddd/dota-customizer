@@ -231,10 +231,3 @@ docs/technical-report-d2mm.md   технический отчёт по Dota 2 Mo
 
 Подробный разбор Dota 2 Mod Manager, его архитектуры, VPK, механизма установки, резервного копирования, обновлений и ограничений — в [docs/technical-report-d2mm.md](docs/technical-report-d2mm.md).
 
-## Лицензия
-
-Код проекта распространяется по лицензии **GPL-3.0-or-later** (см. [LICENSE](LICENSE)).
-
-Части модулей работы с моделями и анимациями портированы из [Dota 2 Mod Manager](https://github.com/dota2modmanager/dota2-mod-manager) (ревизия `697d75c23847bf26f4b3de2d3cdb9268d3591ca8`, лицензия GPL-3.0-or-later): `src/main/game/model-merge.ts`, `model-morph.ts`, `model-sequences.ts`, `model-bodygroups.ts`, `kv3-*` и связанные с ними файлы. Авторские права на исходные части принадлежат авторам Dota 2 Mod Manager.
-
-Dota 2 и связанные материалы принадлежат Valve Corporation. Проект не связан с Valve.
