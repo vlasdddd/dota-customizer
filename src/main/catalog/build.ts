@@ -1254,6 +1254,16 @@ export function evaluateHeroItemSupport(
     }
   }
 
+  // 6d. Любая замена тела героя (аркана, персона, entity_model героя) получает нумерацию
+  // последовательностей стоковой модели героя: онлайн сервер присылает номера анимаций своей
+  // копии стоковой модели. Без этого SF с Demon Eater играл чужие клипы (кривая ходьба, вместо
+  // бега с царапаньем земли Desolation — поднятые руки).
+  for (const op of operations) {
+    if (op.kind === 'model' && op.target === heroModelTarget && op.source !== heroModelTarget && !op.hideModel) {
+      op.renumberSequences = true
+    }
+  }
+
   if (operations.length === 0) {
     if (notes.length === 0) notes.push('Ни одну модель или частицу предмета нельзя заменить файлами в текущей сборке игры')
     return { level: 'none', operations: [], notes }

@@ -2,7 +2,11 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import fs from 'node:fs'
 import { VpkArchive } from '../src/main/game/vpk'
 import { buildCatalog } from '../src/main/catalog/build'
+import { numberedAs, withMotionOf } from '../src/main/game/model-sequences'
+import { asModel } from '../src/main/game/model-anim'
 import type { CatalogData } from '../src/main/catalog/types'
+import { readKv3, numberOf } from '../src/main/game/kv3'
+import { resourceBlock } from '../src/main/game/resource'
 import { planPack } from '../src/main/pack/planner'
 import type { PackConfig } from '../src/shared/types'
 
@@ -88,6 +92,75 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     expect(plan.files.some((f) => f.target === 'models/items/windrunner/windrunner_arcana/wr_arcana_base.vmdl_c')).toBe(true)
     const body = plan.files.find((f) => f.target === 'models/heroes/windrunner/windrunner.vmdl_c')
     expect(body?.injectParticles).toContain('particles/econ/items/windrunner/mh_windranger_zinogre/wr_zinogre_rainbow_shoulder_ambient.vpcf')
+  })
+
+  it('Shadow Fiend: Demon Eater + Arms of Desolation нумерует последовательности как стоковый SF', () => {
+    const stock = archive.read('models/heroes/shadow_fiend/shadow_fiend.vmdl_c')!
+    const arcana = archive.read('models/heroes/shadow_fiend/shadow_fiend_arcana.vmdl_c')!
+    const renumbered = numberedAs(arcana, stock)
+    expect(renumbered).not.toBeNull()
+    const body = asModel(renumbered!, ['arcana', 'desolation'])
+    const withRun = withMotionOf(body, [
+      ['run_anim', 'run_desolation'],
+      ['run_haste_anim', 'run_haste_desolation_anim'],
+      ['run_injured_anim', 'run_injured_desolation']
+    ])
+    const seqOf = (b: Buffer) => {
+      const kv = readKv3(resourceBlock(b, 'ASEQ').data)
+      const root: any = kv.root.kind === 'object' ? kv.root : null
+      const names: string[] = root?.members?.get('m_localSequenceNameArray')?.items?.map((x: any) => (x.kind === 'string' ? x.value : '')) || []
+      const descs: any[] = root?.members?.get('m_localS1SeqDescArray')?.items || []
+      return { names, motion: (name: string) => {
+        const d = descs.find((x: any) => x?.kind === 'object' && x.members.get('m_sName')?.kind === 'string' && x.members.get('m_sName').value === name)
+        if (!d) return ''
+        return JSON.stringify([...d.members.entries()].filter(([k]) => k !== 'm_sName' && k !== 'm_activityArray'), (key, value) => key === 'cell' || key === 'typeAt' ? undefined : value)
+      }, acts: (name: string) => {
+        const d = descs.find((x: any) => x?.kind === 'object' && x.members.get('m_sName')?.kind === 'string' && x.members.get('m_sName').value === name)
+        if (!d) return [] as string[]
+        const a = d.members.get('m_activityArray')
+        return a?.kind === 'array' ? a.items.map((x: any) => (x.kind === 'object' && x.members.get('m_name')?.kind === 'string' ? x.members.get('m_name').value : '')) : []
+      } }
+    }
+    const stockSeq = seqOf(stock)
+    const arcanaSeq = seqOf(body)
+    const runFixed = seqOf(withRun)
+    expect(arcanaSeq.names.length).toBeGreaterThanOrEqual(stockSeq.names.length)
+    // Индекс 41 у стокового SF — run_anim; после перенумерации там тоже обычный бег, а не helper-слой.
+    expect(arcanaSeq.names[stockSeq.names.indexOf('run_anim')]).toMatch(/run/i)
+    const runIndex = stockSeq.names.indexOf('run_desolation')
+    expect(runIndex).toBeGreaterThanOrEqual(0)
+    expect(arcanaSeq.names[runIndex]).toBe('run_desolation')
+    expect(arcanaSeq.acts('run_desolation')).toContain('ACT_DOTA_RUN')
+    expect(arcanaSeq.acts('run_desolation')).not.toContain('desolation')
+    const razeIndex = stockSeq.names.indexOf('cast1_shadowraze_a_desolation')
+    expect(arcanaSeq.names[razeIndex]).toBe('cast1_shadowraze_a_desolation')
+    expect(arcanaSeq.acts('cast1_shadowraze_a_desolation')).toContain('ACT_DOTA_RAZE_1')
+    expect(arcanaSeq.acts('cast1_shadowraze_a_desolation')).not.toContain('desolation')
+    const fetchRefs = (b: Buffer, name: string): number[] => {
+      const kv = readKv3(resourceBlock(b, 'ASEQ').data)
+      const root: any = kv.root.kind === 'object' ? kv.root : null
+      const d = root?.members.get('m_localS1SeqDescArray')?.items.find((x: any) => x.members.get('m_sName')?.value === name)
+      const list = d?.members.get('m_fetch')?.members?.get('m_localReferenceArray')
+      return list?.kind === 'array' ? list.items.map((x: any) => (x.kind === 'number' ? Number(numberOf(kv, x)) : -1)) : []
+    }
+    // Сервер шлёт номер стоковой последовательности run_anim — она должна играть desolation-бег.
+    expect(fetchRefs(withRun, 'run_anim')).toEqual(fetchRefs(body, 'run_desolation'))
+    expect(fetchRefs(withRun, 'run_anim')).not.toEqual(fetchRefs(body, 'run_anim'))
+    expect(runFixed.acts('run_anim')).toEqual(arcanaSeq.acts('run_anim'))
+    expect(runFixed.names[stockSeq.names.indexOf('run_anim')]).toMatch(/run/i)
+    // В плане тело SF — аркана, получает и снятие activity-модификаторов, и перенумерацию.
+    const plan = planPack([{
+      id: 'cfg:heroes:nevermore', category: 'heroes', targetId: 'nevermore', title: 'Shadow Fiend', subtitle: '', imageUrl: '', createdAt: 1, updatedAt: 1,
+      selections: [
+        { slot: 'arms', itemId: '8259', itemName: 'Arms of Desolation', imageUrl: '' },
+        { slot: 'hero_base', itemId: '6996', itemName: 'Demon Eater', imageUrl: '' }
+      ]
+    }], data, archive)
+    expect(plan.errors).toEqual([])
+    const file = plan.files.find((f) => f.target === 'models/heroes/shadow_fiend/shadow_fiend.vmdl_c')
+    expect(file?.source).toBe('models/heroes/shadow_fiend/shadow_fiend_arcana.vmdl_c')
+    expect(file?.renumberSequences).toBe(true)
+    expect(file?.stripActivities).toEqual(expect.arrayContaining(['arcana', 'desolation']))
   })
 
   it('Heaven-Piercing Pauldrons: в плане модель плеча идёт без симуляции ткани', () => {

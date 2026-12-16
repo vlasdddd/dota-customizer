@@ -135,6 +135,49 @@ function copyTree(n: Kv3Node): Kv3Node {
   return n;
 }
 
+/** A copy of a node tree: objects/arrays are cloned, leaf values (numbers/strings) stay shared as they are not changed. */
+function cloneTree(n: Kv3Node): Kv3Node {
+  if (n.kind === 'object') return { ...n, members: new Map([...n.members].map(([k, v]) => [k, cloneTree(v)])) }
+  if (n.kind === 'array') return { ...n, items: n.items.map(cloneTree) }
+  return n
+}
+
+/**
+ * Copies the motion (animation fetch, weight list, layers, keys, foot motion) of sequence `from`
+ * onto sequence `to`, keeping `to`'s name and activity list. Used after `numberedAs`: the server
+ * online picks a plain sequence by number in the stock model's name list, while the item variant
+ * (e.g. Desolation run: claws scraping the ground) is selected by its activity modifier. With the
+ * stock index now naming `to`, it plays the animation of `from`.
+ */
+export function withMotionOf(model: Buffer, pairs: Array<[to: string, from: string]>): Buffer {
+  try {
+    if (!resourceBlocks(model).some((b) => b.name === 'ASEQ')) return model
+    const block = resourceBlock(model, 'ASEQ')
+    const kv = readKv3(block.data)
+    const descs = items(member(kv.root, 'm_localS1SeqDescArray'))
+    const byName = new Map<string, Extract<Kv3Node, { kind: 'object' }>>()
+    for (const d of descs) {
+      if (d.kind !== 'object') continue
+      const name = text(member(d, 'm_sName')).toLowerCase()
+      if (name) byName.set(name, d)
+    }
+    let changed = false
+    for (const [toName, fromName] of pairs) {
+      const to = byName.get(toName.toLowerCase())
+      const from = byName.get(fromName.toLowerCase())
+      if (!to || !from || to === from) continue
+      for (const [key, value] of from.members) {
+        if (key === 'm_sName' || key === 'm_activityArray') continue
+        to.members.set(key, cloneTree(value))
+      }
+      changed = true
+    }
+    return changed ? block.replace(writeKv3(kv)) : model
+  } catch {
+    return model
+  }
+}
+
 /**
  * `model` with its sequences numbered as `plain` numbers its own, or null where that cannot be
  * done: a plain run or idle with nothing in the model to play it, a list either one has not got,

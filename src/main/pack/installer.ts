@@ -13,7 +13,7 @@ import { mergedModel } from '../game/model-merge'
 import { withBodygroups, withoutMeshes } from '../game/model-bodygroups'
 import { withoutCloth } from '../game/model-cloth'
 import { withSkin } from '../game/model-skin'
-import { numberedAs } from '../game/model-sequences'
+import { numberedAs, withMotionOf } from '../game/model-sequences'
 import { compiledPathFor } from '../catalog/build'
 import { asModel } from '../game/model-anim'
 import { renamed } from '../game/resource-rename'
@@ -919,6 +919,20 @@ export class PackInstaller {
             try {
               bytes = asModel(bytes, strip)
             } catch { /* модель без читаемых ANIM/ASEQ остаётся как есть */ }
+          }
+          // Desolation (Arms of Desolation, SF): stock plain sequence names that the server can
+          // pick by number must play the desolation variant (run with claws scraping the ground,
+          // loadout), not the plain arcana motion left without ACT_DOTA_RUN by asModel.
+          if (entry.kind === 'model' && strip.includes('desolation')) {
+            bytes = withMotionOf(bytes, [
+              ['run_anim', 'run_desolation'],
+              ['run_haste_anim', 'run_haste_desolation_anim'],
+              ['run_injured_anim', 'run_injured_desolation'],
+              ['loadout', 'loadout_desolation'],
+              ['loadout_spawn_anim', 'loadout_spawn_desolation'],
+              ['loadout_spawn_anim', 'loadout_spawn_arcana_desolation'],
+              ['loadout_spawn_arcana_anim', 'loadout_spawn_arcana_desolation']
+            ])
           }
           const particles = [...new Set(entry.inject)]
           if (particles.length > 0) {
