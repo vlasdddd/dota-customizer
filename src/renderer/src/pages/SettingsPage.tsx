@@ -388,7 +388,7 @@ export function SettingsPage({
               Герои, слоты, предметы, названия и изображения берутся из установленной Dota 2: <span className="font-mono text-[11px] text-slate-300">pak01_dir.vpk</span>, <span className="font-mono text-[11px] text-slate-300">items_game.txt</span>, <span className="font-mono text-[11px] text-slate-300">npc_heroes</span> и локализации. Сторонние сайты и готовые модели не используются.
             </p>
             <div className="mt-3 rounded-xl border border-white/[0.055] bg-black/15 px-3.5 py-3 text-[11.5px] leading-relaxed text-slate-500">
-              Версия приложения <span className="font-bold text-slate-300">0.1.0</span> · Electron · React · TypeScript · SQLite. Технический отчёт по Dota 2 Mod Manager — в <span className="font-mono text-[10.5px] text-slate-400">docs/technical-report-d2mm.md</span>.
+              Версия приложения <span className="font-bold text-slate-300">0.1.1</span> · Electron · React · TypeScript · SQLite. Технический отчёт по Dota 2 Mod Manager — в <span className="font-mono text-[10.5px] text-slate-400">docs/technical-report-d2mm.md</span>.
             </div>
           </section>
         </div>

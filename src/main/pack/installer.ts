@@ -143,10 +143,10 @@ export function withRingLine(text: string, on: boolean): string {
 }
 
 /**
- * Отключает объединение моделей предметов с телом героя через autoexec.cfg.
- * Без этого в матче модель предмета, рассчитанная на skip_model_combine=1 (например,
- * Dark Artistry Cape), склеивается с телом: теряется материал с переливающимся эффектом
- * и ломается привязка к костям. В лобби такие модели рисуются отдельно, поэтому там всё видно верно.
+ * Убирает/добавляет нашу пару строк dota_combine_models 0 в autoexec.cfg.
+ * Сейчас установка всегда вызывает on=false: отключение объединения моделей ломало ткань
+ * отдельных вещей (плечи Invoker растягивались при беге), а прежняя причина (плащ Dark Artistry)
+ * решена вливанием плаща в тело героя и пустой моделью на стоковом пути плаща.
  */
 export function withCombineModelsLine(text: string, on: boolean): string {
   const eol = text.includes('\r\n') ? '\r\n' : '\n'
@@ -596,15 +596,15 @@ export class PackInstaller {
     const needsBootPin = canPinLanguage && audioBefore !== modSuffix
     const bootPatchedText = needsBootPin ? setBootAudioLanguage(bootTextBefore, modSuffix) : null
     // Эмблема на кольце выбора героя: Dota рисует кольцо только при r_draw_selected_ring 1.
-    // Модели предметов в матче: dota_combine_models 0 не даёт движку склеивать подменённую
-    // модель с телом героя (иначе теряются материалы и ломается ткань, например у плаща Invoker).
+    // dota_combine_models 0 из прошлых версий отключал объединение моделей предметов с телом
+    // героя и ломал ткань (плечи Invoker растягивались при беге). Оставляем объединение
+    // включённым и убираем нашу старую пару строк из autoexec.cfg.
     const autoexecPath = path.join(info.gameDir, 'cfg', 'autoexec.cfg')
     const autoexecBefore = fs.existsSync(autoexecPath) ? fs.readFileSync(autoexecPath, 'utf8') : null
     const autoexecBeforeText = autoexecBefore ?? ''
     const ringOn = plan.emblemParticles.length > 0
-    const combineOn = plan.files.some((file) => file.kind === 'model')
     const autoexecWithRing = withRingLine(autoexecBeforeText, ringOn)
-    const autoexecWanted = withCombineModelsLine(autoexecWithRing, combineOn)
+    const autoexecWanted = withCombineModelsLine(autoexecWithRing, false)
     const autoexecAfter = autoexecWanted === autoexecBeforeText ? null : autoexecWanted
     const needsAutoexec = autoexecAfter !== null
     if (needsAutoexec) {
@@ -621,11 +621,9 @@ export class PackInstaller {
       if (autoexecWanted !== autoexecWithRing) {
         step(
           'combine',
-          'Отключение объединения моделей',
+          'Объединение моделей',
           'ok',
-          combineOn
-            ? 'В autoexec.cfg добавлена строка dota_combine_models 0 — подменённые модели предметов рисуются целиком, со своими материалами и костями, как в лобби'
-            : 'Строка dota_combine_models удалена из autoexec.cfg — объединение моделей снова включено'
+          'Строка dota_combine_models удалена из autoexec.cfg — объединение моделей снова включено, ткань предметов (плечи Invoker) не растягивается'
         )
       }
     }

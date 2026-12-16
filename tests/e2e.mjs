@@ -66,6 +66,13 @@ async function run() {
     autoexec: fs.existsSync(realAutoexecPath) ? fs.readFileSync(realAutoexecPath, 'utf8') : null
   }
   buildSandbox()
+  const sandboxAutoexecPath = path.join(sandbox, 'game', 'dota', 'cfg', 'autoexec.cfg')
+  // Имитируем autoexec.cfg после прошлой версии приложения: пользовательская строка + наша старая пара.
+  fs.writeFileSync(
+    sandboxAutoexecPath,
+    '// user setting\n// Dota Customizer: не объединять модели предметов с телом героя (в матче ломались ткань и материалы)\ndota_combine_models 0\n',
+    'utf8'
+  )
   const env = { ...process.env, DOTA_CUSTOMIZER_DATA_DIR: dataDir, DOTA_CUSTOMIZER_GAME_DIR: sandbox }
   const app = await electron.launch({ args: ['out/main/index.js'], cwd: root, env, timeout: 60000 })
   const page = await app.firstWindow()
@@ -452,11 +459,12 @@ async function run() {
     assert(oneIcon && oneIcon.length > 500, 'installed ability icon carries texture bytes')
     log(`effects attached: selection ring emblem + ${injectedModels} models with particle_cfg_list + ${iconPaths.length} icons/pictures`)
     checkVpk.close()
-    const sandboxAutoexecPath = path.join(sandbox, 'game', 'dota', 'cfg', 'autoexec.cfg')
     const sandboxAutoexecAfterInstall = fs.existsSync(sandboxAutoexecPath) ? fs.readFileSync(sandboxAutoexecPath, 'utf8') : ''
     assert(sandboxAutoexecAfterInstall.includes('r_draw_selected_ring 1'), 'autoexec.cfg enables r_draw_selected_ring 1 so the emblem ring is drawn')
-    assert(/^\s*dota_combine_models\s+"?0"?\s*$/m.test(sandboxAutoexecAfterInstall), 'autoexec.cfg disables model combining so replaced item models keep their own materials and cloth in a match')
-    log('autoexec.cfg: r_draw_selected_ring 1 added for emblem ring, dota_combine_models 0 added for item models')
+    assert(sandboxAutoexecAfterInstall.includes('// user setting'), 'autoexec.cfg keeps user lines')
+    assert(!/^\s*dota_combine_models\s+"?0"?\s*$/m.test(sandboxAutoexecAfterInstall), 'install removes old dota_combine_models 0 line so the game model combiner keeps item cloth working')
+    assert(!sandboxAutoexecAfterInstall.includes('не объединять модели предметов'), 'install removes the old Dota Customizer combine comment')
+    log('autoexec.cfg: r_draw_selected_ring 1 added, old dota_combine_models 0 removed (model combining stays enabled)')
     const mapBytes = fs.readFileSync(mapPath)
     const mapVerified = vpkMod.verifyVpkBuffer(mapBytes)
     assert(mapVerified.ok, `maps/dota.vpk verifies: ${mapVerified.error || 'ok'}`)
@@ -559,7 +567,7 @@ async function run() {
     const sandboxAutoexecAfterRestore = fs.existsSync(sandboxAutoexecPath) ? fs.readFileSync(sandboxAutoexecPath, 'utf8') : ''
     assert(!sandboxAutoexecAfterRestore.includes('r_draw_selected_ring 1'), 'restore removes r_draw_selected_ring 1 from autoexec.cfg')
     assert(!/^\s*dota_combine_models\s+"?0"?\s*$/m.test(sandboxAutoexecAfterRestore), 'restore removes dota_combine_models 0 from autoexec.cfg')
-    log('autoexec.cfg: emblem ring and model-combine lines removed on restore')
+    log('autoexec.cfg: emblem ring line removed on restore, old model-combine line stays gone')
     await dialog().getByRole('button', { name: 'Готово', exact: true }).click()
     await dialog().waitFor({ state: 'detached' })
     await page.waitForTimeout(800)
