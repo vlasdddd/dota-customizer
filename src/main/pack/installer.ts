@@ -842,11 +842,6 @@ export class PackInstaller {
             attackEntry.children.push(...plan.emblemAttackParticles)
           }
         }
-        const heroBodyTargets = new Set<string>()
-        for (const hero of Object.values(data.heroes)) {
-          if (hero.model) heroBodyTargets.add(compiledPathFor(hero.model))
-          if (hero.personaModel) heroBodyTargets.add(compiledPathFor(hero.personaModel))
-        }
         const entries: VpkWriteEntry[] = []
         const frozenEntries = new Map<string, VpkWriteEntry>()
         for (const [target, entry] of planned) {
@@ -922,13 +917,12 @@ export class PackInstaller {
           }
           const particles = [...new Set(entry.inject)]
           if (particles.length > 0) {
-            // Эффекты надетых предметов (immortal-плащи, головы, наплечники и т. п.) должны
-            // цепляться к поверхности самой вещи: без хитбоксов и флага костей частицы
-            // собираются в шаре в точке origin или дают сломанный вид. Модели тела героя уже
-            // имеют собственные хитбоксы; дополнительный набор нужен им только для эффектов
-            // с C_INIT_CreateOnModel, перенесённых на тело.
+            // Хитбоксы mm_surface (и флаг 0x100 костям) нужны только эффектам с
+            // C_INIT_CreateOnModel. Раньше набор добавлялся всем вещам с particle_create:
+            // у Heaven-Piercing Pauldrons это помечало кости воротника/плаща и при беге
+            // ткань растягивалась. Обычным ambient-частицам хитбоксы не нужны.
             let baseBytes = bytes
-            if (!heroBodyTargets.has(target) || entry.needsSurface) {
+            if (entry.needsSurface) {
               try {
                 const boxed = withSurfaceHitboxes(bytes)
                 if (boxed) baseBytes = boxed

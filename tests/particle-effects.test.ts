@@ -143,6 +143,26 @@ describe.skipIf(!fs.existsSync(STOCK))('эффекты предметов на �
     expect(archive!.has('particles/models/items/kunkka/sword_admirableadmiral/sword_admirableadmiral.vsnap_c')).toBe(true)
   })
 
+  it('Heaven-Piercing Pauldrons: ambient не требует surface-хитбоксов, кости воротника не трогаем', () => {
+    const facts = particleFacts(archive!, 'particles/econ/items/invoker/immortal_armor/invoker_armor_ambient.vpcf')
+    expect(facts.surface).toBe(false)
+    expect(facts.snapshot).toBe(false)
+    // Флаг 0x100 (surface hitboxes) на костях HeavenPiercingPauldronsCollar/Cape ломал ткань при беге.
+    const item = read('models/items/invoker/immortal_armor/immortal_armor.vmdl_c')
+    const kv = readKv3(resourceBlock(item, 'DATA').data)
+    const sk = kv.root.kind === 'object' ? kv.root.members.get('m_modelSkeleton') : undefined
+    const names = sk?.kind === 'object' ? sk.members.get('m_boneName') : undefined
+    const flags = sk?.kind === 'object' ? sk.members.get('m_nFlag') : undefined
+    if (names?.kind === 'array' && flags?.kind === 'array') {
+      names.items.forEach((n, i) => {
+        if (n.kind === 'string' && /heavenpiercingpauldrons/i.test(n.value)) {
+          const f = flags.items[i]
+          if (f?.kind === 'number') expect(Number(numberOf(kv, f)) & 0x100).toBe(0)
+        }
+      })
+    }
+  })
+
   it('эмблема атаки добавляется к Windranger чистой дочерней строкой без чужого m_bEndCap', () => {
     const root = read('particles/units/heroes/hero_windrunner/windrunner_base_attack.vpcf_c')
     const modifier = 'particles/econ/events/diretide_2020/attack_modifier/attack_modifier_fall20.vpcf'

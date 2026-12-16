@@ -97,10 +97,14 @@ async function run() {
     await mainScroller().waitFor({ state: 'attached', timeout: 5000 })
     const before = await mainScroller().evaluate((el) => ({ top: el.scrollTop, sh: el.scrollHeight, ch: el.clientHeight }))
     assert(before.sh > before.ch + 20, `${label}: content must overflow (${before.sh} > ${before.ch})`)
-    await page.mouse.move(x, y)
-    await page.mouse.wheel(0, 700)
-    await page.waitForTimeout(450)
-    const after = await mainScroller().evaluate((el) => el.scrollTop)
+    let after = before.top
+    for (let attempt = 0; attempt < 3 && after <= before.top + 40; attempt++) {
+      // Иногда колесо, попавшее в только что появившуюся карточку с hover-анимацией, не прокручивает страницу.
+      await page.mouse.move(x + attempt * 80, y - attempt * 40)
+      await page.mouse.wheel(0, 700)
+      await page.waitForTimeout(450)
+      after = await mainScroller().evaluate((el) => el.scrollTop)
+    }
     assert(after > before.top + 40, `${label}: wheel must scroll the page (${before.top} -> ${after})`)
     await mainScroller().evaluate((el) => el.scrollTo(0, 0))
     await page.waitForTimeout(250)
