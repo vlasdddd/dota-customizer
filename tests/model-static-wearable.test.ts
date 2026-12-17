@@ -4,9 +4,11 @@ import { VpkArchive } from '../src/main/game/vpk'
 import { staticWearableForHost } from '../src/main/game/model-static-wearable'
 import { alignIoBodyToStock } from '../src/main/game/model-root-shift'
 import { mergedModel } from '../src/main/game/model-merge'
+import { prepareIoCoreDonor, IO_OTHER_SKIN_MODELS } from '../src/main/game/model-io-core'
+import { bakeIdlePose } from '../src/main/game/model-idle-pose'
 import { modelBoneNames } from '../src/main/game/model-attachments'
 import { readKv3, numberOf } from '../src/main/game/kv3'
-import { resourceBlock, resourceBlocks } from '../src/main/game/resource'
+import { references, resourceBlock, resourceBlocks } from '../src/main/game/resource'
 
 const STOCK = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\dota 2 beta\\game\\dota\\pak01_dir.vpk'
 
@@ -14,6 +16,90 @@ const get = (n: any, key: string): any => (n?.kind === 'object' ? n.members.get(
 const list = (n: any): any[] => (n?.kind === 'array' ? n.items : [])
 const text = (n: any): string => (n?.kind === 'string' ? n.value : '')
 const num = (kv: any, n: any): number => (n?.kind === 'number' ? numberOf(kv, n) : 0)
+
+// Small 3x4 affine helpers for checking that rewritten attachment offsets keep their world point.
+type Mat = number[]
+function quatMatrix(q: number[]): Mat {
+  let [x, y, z, w] = q
+  const len = Math.hypot(x, y, z, w) || 1
+  x /= len; y /= len; z /= len; w /= len
+  return [
+    1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w), 0,
+    2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w), 0,
+    2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y), 0
+  ]
+}
+function localMatrix(pos: number[], rot: number[]): Mat {
+  const m = quatMatrix(rot)
+  m[3] = pos[0]; m[7] = pos[1]; m[11] = pos[2]
+  return m
+}
+function mulMat(a: Mat, b: Mat): Mat {
+  const out = new Array<number>(12).fill(0)
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 4; c++) {
+      let s = 0
+      for (let k = 0; k < 3; k++) s += a[r * 4 + k] * b[k * 4 + c]
+      if (c === 3) s += a[r * 4 + 3]
+      out[r * 4 + c] = s
+    }
+  }
+  return out
+}
+function agrpWorld(model: Buffer): Map<string, Mat> {
+  const kv = readKv3(resourceBlock(model, 'AGRP').data)
+  const bones = list(get(get(kv.root, 'm_decodeKey'), 'm_boneArray'))
+  const cache = new Map<number, Mat>()
+  const at = (i: number): Mat => {
+    if (cache.has(i)) return cache.get(i)!
+    const b = bones[i]
+    const local = localMatrix(list(get(b, 'm_pos')).map((x) => num(kv, x)), list(get(b, 'm_quat')).map((x) => num(kv, x)))
+    const p = num(kv, get(b, 'm_parent'))
+    const world = p >= 0 && p < bones.length ? mulMat(at(p), local) : local
+    cache.set(i, world)
+    return world
+  }
+  const out = new Map<string, Mat>()
+  bones.forEach((b, i) => out.set(text(get(b, 'm_name')).toLowerCase(), at(i)))
+  return out
+}
+function dataWorld(model: Buffer): Map<string, Mat> {
+  const kv = readKv3(resourceBlock(model, 'DATA').data)
+  const sk = get(kv.root, 'm_modelSkeleton')
+  const names = list(get(sk, 'm_boneName')).map(text)
+  const parents = list(get(sk, 'm_nParent')).map((x) => num(kv, x))
+  const positions = list(get(sk, 'm_bonePosParent'))
+  const rotations = list(get(sk, 'm_boneRotParent'))
+  const cache = new Map<number, Mat>()
+  const at = (i: number): Mat => {
+    if (cache.has(i)) return cache.get(i)!
+    const pos = list(positions[i]).map((x) => num(kv, x))
+    const rot = list(rotations[i]).map((x) => num(kv, x))
+    const local = localMatrix(pos, rot)
+    const p = parents[i]
+    const world = p >= 0 && p < names.length ? mulMat(at(p), local) : local
+    cache.set(i, world)
+    return world
+  }
+  const out = new Map<string, Mat>()
+  names.forEach((n, i) => out.set(n.toLowerCase(), at(i)))
+  return out
+}
+
+function attachmentsOf(model: Buffer): Map<string, { name: string; offset: number[]; rotation: number[] }> {
+  const block = resourceBlocks(model).find((b) => b.name === 'MDAT')!
+  const kv = readKv3(model.subarray(block.at, block.at + block.size))
+  const out = new Map<string, { name: string; offset: number[]; rotation: number[] }>()
+  for (const att of list(get(kv.root, 'm_attachments'))) {
+    const key = text(get(att, 'key'))
+    const value = get(att, 'value')
+    const name = text(list(get(value, 'm_influenceNames'))[0])
+    const offset = list(list(get(value, 'm_vInfluenceOffsets'))[0]).map((x) => num(kv, x))
+    const rotation = list(list(get(value, 'm_vInfluenceRotations'))[0]).map((x) => num(kv, x))
+    if (key && name) out.set(key, { name, offset, rotation })
+  }
+  return out
+}
 
 interface VbInfo { count: number; size: number; start: number; fields: Array<{ name: string; offset: number; dxgi: number }> }
 
@@ -99,6 +185,55 @@ describe.skipIf(!fs.existsSync(STOCK))('an item with its own skeleton made into 
       expect(names.every((n) => modelBoneNames(host).has(n))).toBe(true)
       expect(names.map((n) => n.toLowerCase())).not.toContain(extra.toLowerCase())
       expect(mergedModel(host, out)).not.toBeNull()
+      // Attachment points (jetpack nozzles, fusion arcs, gear) keep their exact baked position
+      // and orientation on the static mesh instead of collapsing to one ancestor origin.
+      if (path.includes('scifi_sniper_test_back')) {
+        const baked = bakeIdlePose(read(path), modelBoneNames(host))
+        const beforeWorld = agrpWorld(baked)
+        const afterWorld = dataWorld(out)
+        const before = attachmentsOf(baked)
+        const after = attachmentsOf(out)
+        expect(before.size).toBeGreaterThan(4)
+        for (const [key, a] of before) {
+          const b = after.get(key)
+          expect(b, `attachment ${key}`).toBeDefined()
+          const wb = beforeWorld.get(a.name.toLowerCase())
+          const wa = afterWorld.get(b!.name.toLowerCase())
+          expect(wb, `before bone ${a.name}`).toBeDefined()
+          expect(wa, `after bone ${b!.name}`).toBeDefined()
+          const pb = mulMat(wb!, localMatrix(a.offset, a.rotation))
+          const pa = mulMat(wa!, localMatrix(b!.offset, b!.rotation))
+          for (const idx of [3, 7, 11]) expect(pa[idx]).toBeCloseTo(pb[idx], 1)
+          // Rotation part agrees up to quaternion sign: absolute dot product is near 1.
+          const dot = (pa[0] * pb[0] + pa[1] * pb[1] + pa[2] * pb[2]) / (Math.hypot(pa[0], pa[1], pa[2]) * Math.hypot(pb[0], pb[1], pb[2]) || 1)
+          expect(Math.abs(dot)).toBeGreaterThan(0.98)
+        }
+        expect(after.get('attach_jetpack_fx')!.offset.some((v) => Math.abs(v) > 1)).toBe(true)
+      }
+    }
+  }, 60000)
+
+  it('Io other skins receive the stock opaque core merged onto their existing root bone', () => {
+    const skinPaths = IO_OTHER_SKIN_MODELS
+    expect(skinPaths).toHaveLength(2)
+    for (const skinPath of skinPaths) {
+      const skin = read(skinPath)
+      const core = read('models/heroes/wisp/wisp.vmdl_c')
+      const before = [...modelBoneNames(skin)]
+      const prepared = prepareIoCoreDonor(core, skin)
+      expect(prepared).not.toBeNull()
+      const merged = mergedModel(skin, prepared!)
+      expect(merged).not.toBeNull()
+      // No skeleton bone is added: the orb's two bones are renamed to the skin's root before merge.
+      expect([...modelBoneNames(merged!)]).toEqual(before)
+      const mdats = resourceBlocks(merged!).filter((b) => b.name === 'MDAT')
+      expect(mdats).toHaveLength(3)
+      const lastBlock = mdats[2]
+      const kv = readKv3(merged!.subarray(lastBlock.at, lastBlock.at + lastBlock.size))
+      const orbBones = list(get(get(kv.root, 'm_skeleton'), 'm_bones'))
+      expect(orbBones).toHaveLength(1)
+      expect(text(get(orbBones[0], 'm_boneName'))).toBe(before[0])
+      expect(references(merged!)).toEqual(expect.arrayContaining(['materials/models/heroes/io/io_color.vmat']))
     }
   }, 60000)
 

@@ -324,14 +324,18 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     expect(shoulder?.injectParticles).toContain('particles/econ/items/arc_warden/arc_warden_ti9_immortal/arc_warden_ti9_immortal_ambient.vpcf')
   })
 
-  it('Io: выбранный скин ставится только под путь дефолтного тела, файлы остальных скинов не меняются', () => {
+  it('Io: аркана ставится в дефолтное тело, а в чужие скины добавляется стоковое ядро, скрывающее её', () => {
     const arcana = planPack([heroConfig('wisp', 'Io', 'head', '9235', 'Benevolent Companion')], data, archive)
     expect(arcana.errors).toEqual([])
     expect(arcana.files.find((f) => f.target === 'models/heroes/wisp/wisp.vmdl_c')?.source).toBe('models/items/io/io_ti7/io_ti7.vmdl_c')
     expect(arcana.files.find((f) => f.target === 'models/heroes/wisp/wisp.vmdl_c')?.injectParticles).toBeUndefined()
     expect(arcana.files.find((f) => f.target === 'models/items/io/io_ti7/io_ti7.vmdl_c')).toBeUndefined()
-    expect(arcana.files.find((f) => f.target === 'models/items/io/io_calavera/io_calavera.vmdl_c')).toBeUndefined()
-    expect(arcana.files.find((f) => f.target === 'models/items/io/dark_carnival_io/dark_carnival_io.vmdl_c')).toBeUndefined()
+    const altarOther = arcana.files.find((f) => f.target === 'models/items/io/io_calavera/io_calavera.vmdl_c')
+    expect(altarOther?.source).toBe('models/items/io/io_calavera/io_calavera.vmdl_c')
+    expect(altarOther?.mergeModels).toEqual(['models/heroes/wisp/wisp.vmdl_c'])
+    const carnivalOther = arcana.files.find((f) => f.target === 'models/items/io/dark_carnival_io/dark_carnival_io.vmdl_c')
+    expect(carnivalOther?.source).toBe('models/items/io/dark_carnival_io/dark_carnival_io.vmdl_c')
+    expect(carnivalOther?.mergeModels).toEqual(['models/heroes/wisp/wisp.vmdl_c'])
     // Shared Io particle files are not overridden: equipping another Io skin keeps its particles.
     expect(arcana.files.some((f) => f.kind === 'particle' && f.target.includes('/wisp_'))).toBe(false)
 

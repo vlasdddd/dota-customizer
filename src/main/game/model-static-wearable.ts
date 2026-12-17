@@ -151,6 +151,47 @@ function applyDir(m: Mat, p: number[]): number[] {
   ]
 }
 
+function normalizeQuat(q: number[]): number[] {
+  const len = Math.hypot(q[0], q[1], q[2], q[3]) || 1
+  const out = q.map((v) => v / len)
+  return out[3] < 0 ? out.map((v) => -v) : out
+}
+
+function quatFromMatrix(m: Mat): number[] {
+  const [m00, m01, m02] = [m[0], m[1], m[2]]
+  const [m10, m11, m12] = [m[4], m[5], m[6]]
+  const [m20, m21, m22] = [m[8], m[9], m[10]]
+  const trace = m00 + m11 + m22
+  let x: number, y: number, z: number, w: number
+  if (trace > 0) {
+    const s = Math.sqrt(trace + 1) * 2
+    w = 0.25 * s; x = (m21 - m12) / s; y = (m02 - m20) / s; z = (m10 - m01) / s
+  } else if (m00 > m11 && m00 > m22) {
+    const s = Math.sqrt(1 + m00 - m11 - m22) * 2
+    w = (m21 - m12) / s; x = 0.25 * s; y = (m01 + m10) / s; z = (m02 + m20) / s
+  } else if (m11 > m22) {
+    const s = Math.sqrt(1 + m11 - m00 - m22) * 2
+    w = (m02 - m20) / s; x = (m01 + m10) / s; y = 0.25 * s; z = (m12 + m21) / s
+  } else {
+    const s = Math.sqrt(1 + m22 - m00 - m11) * 2
+    w = (m10 - m01) / s; x = (m02 + m20) / s; y = (m12 + m21) / s; z = 0.25 * s
+  }
+  return normalizeQuat([x, y, z, w])
+}
+
+function readNumbers(kv: Kv3Block, node: Kv3Node | undefined): number[] | null {
+  if (node?.kind !== 'array' || node.items.length === 0) return null
+  const values = node.items.map((x) => (x.kind === 'number' ? int(kv, x) : NaN))
+  return values.every(Number.isFinite) ? values : null
+}
+
+function replaceNumbers(node: Kv3Node | undefined, values: number[]): boolean {
+  if (node?.kind !== 'array' || node.items.length === 0) return false
+  const elemType = node.element?.type ?? node.items.find((x): x is Num => x.kind === 'number')?.type ?? 19
+  node.items = values.map((v) => numberOfType(elemType, v))
+  return true
+}
+
 function normalize(v: number[]): number[] {
   const l = Math.hypot(v[0], v[1], v[2])
   return l > 1e-12 ? [v[0] / l, v[1] / l, v[2] / l] : [0, 0, 1]
@@ -728,6 +769,8 @@ export function staticWearableForHost(model: Buffer, host: Buffer | null): Buffe
         const value = get(att, 'value')
         const names = get(value, 'm_influenceNames')
         if (names?.kind !== 'array') continue
+        const rotations = get(value, 'm_vInfluenceRotations')
+        const offsets = get(value, 'm_vInfluenceOffsets')
         const changedSlots = new Set<number>()
         names.items = names.items.map((n, slot) => {
           const lower = text(n).toLowerCase()
@@ -735,22 +778,27 @@ export function staticWearableForHost(model: Buffer, host: Buffer | null): Buffe
           if (agrpAt === undefined) return n
           const pal = nearestPalette(agrpAt)
           if (pal < 0) return n
-          if (palette[pal].lower !== lower) changedSlots.add(slot)
+          if (palette[pal].lower === lower) return n
+          // Preserve the attachment's world transform at the baked pose: the influence moves from
+          // the stripped unique bone to the host ancestor, with offset/rotation rebased into that
+          // ancestor's local frame. Jetpack nozzles, hanging chains and ambient FX stay in place.
+          try {
+            const off = readNumbers(mdatKv, offsets?.kind === 'array' ? offsets.items[slot] : undefined) ?? [0, 0, 0]
+            const rot = readNumbers(mdatKv, rotations?.kind === 'array' ? rotations.items[slot] : undefined) ?? [0, 0, 0, 1]
+            const desired = mulMat(agrpWorldMatrices[agrpAt], localMatrix(off, rot, 1))
+            const ancestorInverse = inverseAffine(palette[pal].world) ?? palette[pal].invBind
+            const local = mulMat(ancestorInverse, desired)
+            const newOff = [local[3], local[7], local[11]]
+            const newRot = quatFromMatrix(local)
+            if (offsets?.kind !== 'array' || rotations?.kind !== 'array'
+              || !replaceNumbers(offsets.items[slot], newOff) || !replaceNumbers(rotations.items[slot], newRot)) return n
+          } catch {
+            return n
+          }
+          changedSlots.add(slot)
           return cloneString(palette[pal].name)
         })
         if (changedSlots.size === 0) continue
-        for (const key of ['m_vInfluenceRotations', 'm_vInfluenceOffsets']) {
-          const arr = get(value, key)
-          if (arr?.kind !== 'array' || arr.items.length === 0) continue
-          // A slot that moved to an ancestor bone gets a zero local offset/turn; slots that
-          // still name the same host bone keep their authored attachment transform.
-          const values = key === 'm_vInfluenceOffsets' ? [0, 0, 0] : [0, 0, 0, 1]
-          arr.items = arr.items.map((item, slot) => {
-            if (!changedSlots.has(slot) || item.kind !== 'array' || item.items.length === 0) return item
-            const elemType = item.element?.type ?? item.items.find((x): x is Num => x.kind === 'number')?.type ?? 19
-            return { ...item, items: values.map((v) => numberOfType(elemType, v)) }
-          })
-        }
       }
     }
 

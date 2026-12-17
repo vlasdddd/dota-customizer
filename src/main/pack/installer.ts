@@ -17,6 +17,7 @@ import { bakeIdlePose } from '../game/model-idle-pose'
 import { staticWearableForHost } from '../game/model-static-wearable'
 import { withWearableSkeletons } from '../game/model-wearable-animation'
 import { alignIoBodyToStock } from '../game/model-root-shift'
+import { IO_CORE_MODEL_PATH, IO_OTHER_SKIN_MODELS, prepareIoCoreDonor } from '../game/model-io-core'
 import { displacedSequenceNames, numberedAs, withMotionOf } from '../game/model-sequences'
 import { compiledPathFor } from '../catalog/build'
 import { asModel } from '../game/model-anim'
@@ -993,14 +994,25 @@ export class PackInstaller {
             }
           }
           if (entry.kind === 'model' && entry.mergeModels.length > 0) {
-            const donors = [...new Set(entry.mergeModels.map((m) => planned.get(m)?.source ?? m))]
+            const ioCoreOverlay = (IO_OTHER_SKIN_MODELS as readonly string[]).includes(target)
+              && entry.mergeModels.includes(IO_CORE_MODEL_PATH)
+            // The stock core is read from the game archive, never from the replaced base body.
+            const donors = ioCoreOverlay
+              ? [IO_CORE_MODEL_PATH]
+              : [...new Set(entry.mergeModels.map((m) => planned.get(m)?.source ?? m))]
             for (const mergeSource of donors) {
               let donor = archive.read(mergeSource)
               if (!donor) throw new Error(`Не удалось прочитать модель для объединения ${mergeSource}`)
               if (entry.kind === 'model') {
-                // A merged donor (second wearable, or a slot with no stock path) also loses its
-                // own clips: pose its bones absent from the host by its idle first frame.
-                try { donor = bakeIdlePose(donor, modelBoneNames(bytes)) } catch { /* as it is */ }
+                if (ioCoreOverlay && mergeSource === IO_CORE_MODEL_PATH) {
+                  const prepared = prepareIoCoreDonor(donor, bytes)
+                  if (!prepared) throw new Error(`Не удалось подготовить ядро Io для ${mergeSource} в ${target}`)
+                  donor = prepared
+                } else {
+                  // A merged donor (second wearable, or a slot with no stock path) also loses its
+                  // own clips: pose its bones absent from the host by its idle first frame.
+                  try { donor = bakeIdlePose(donor, modelBoneNames(bytes)) } catch { /* as it is */ }
+                }
               }
               if (entry.skin > 0) {
                 try { donor = withSkin(donor, entry.skin) ?? donor } catch { /* без набора материалов — как есть */ }
