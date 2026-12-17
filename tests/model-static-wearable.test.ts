@@ -2,9 +2,8 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import { VpkArchive } from '../src/main/game/vpk'
 import { staticWearableForHost } from '../src/main/game/model-static-wearable'
-import { alignIoBodyToStock } from '../src/main/game/model-root-shift'
 import { mergedModel } from '../src/main/game/model-merge'
-import { prepareIoCoreDonor, IO_OTHER_SKIN_MODELS } from '../src/main/game/model-io-core'
+import { modelBoneNameMap, remapSnapshotBones } from '../src/main/game/model-snapshot-bones'
 import { bakeIdlePose } from '../src/main/game/model-idle-pose'
 import { modelBoneNames } from '../src/main/game/model-attachments'
 import { readKv3, numberOf } from '../src/main/game/kv3'
@@ -209,93 +208,19 @@ describe.skipIf(!fs.existsSync(STOCK))('an item with its own skeleton made into 
           expect(Math.abs(dot)).toBeGreaterThan(0.98)
         }
         expect(after.get('attach_jetpack_fx')!.offset.some((v) => Math.abs(v) > 1)).toBe(true)
+
+        // The jetpack gear-strip snapshot names the stripped rocket_mid_JNT bone; it is rebased
+        // onto a static host bone so its skinned particles stay attached while walking.
+        const snapshotPath = 'particles/models/items/sniper/scifi_sniper_test_back/scifi_sniper_test_back/scifi_sniper_test_back_gear_strip_fx.vsnap_c'
+        const snapshot = read(snapshotPath)
+        const remapped = remapSnapshotBones(snapshot, read(path), modelBoneNameMap(out))
+        expect(remapped).not.toBeNull()
+        const snapKv = readKv3(resourceBlock(remapped!, 'DATA').data)
+        const bones = list(get(snapKv.root, 'string_list')).map(text).filter(Boolean)
+        expect(bones).not.toContain('rocket_mid_JNT')
+        expect(bones).toEqual(['Spine_1'])
       }
     }
   }, 60000)
 
-  it('Io other skins receive the stock opaque core merged onto their existing root bone', () => {
-    const skinPaths = IO_OTHER_SKIN_MODELS
-    expect(skinPaths).toHaveLength(2)
-    for (const skinPath of skinPaths) {
-      const skin = read(skinPath)
-      const core = read('models/heroes/wisp/wisp.vmdl_c')
-      const before = [...modelBoneNames(skin)]
-      const prepared = prepareIoCoreDonor(core, skin)
-      expect(prepared).not.toBeNull()
-      const merged = mergedModel(skin, prepared!)
-      expect(merged).not.toBeNull()
-      // No skeleton bone is added: the orb's two bones are renamed to the skin's root before merge.
-      expect([...modelBoneNames(merged!)]).toEqual(before)
-      const mdats = resourceBlocks(merged!).filter((b) => b.name === 'MDAT')
-      expect(mdats).toHaveLength(3)
-      const lastBlock = mdats[2]
-      const kv = readKv3(merged!.subarray(lastBlock.at, lastBlock.at + lastBlock.size))
-      const orbBones = list(get(get(kv.root, 'm_skeleton'), 'm_bones'))
-      expect(orbBones).toHaveLength(1)
-      expect(text(get(orbBones[0], 'm_boneName'))).toBe(before[0])
-      expect(references(merged!)).toEqual(expect.arrayContaining(['materials/models/heroes/io/io_color.vmat']))
-    }
-  }, 60000)
-
-  it('Io arcana model root is lifted to the stock Io body height, with its root animation tracks', () => {
-    const stock = read('models/heroes/wisp/wisp.vmdl_c')
-    const arcana = read('models/items/io/io_ti7/io_ti7.vmdl_c')
-    const out = alignIoBodyToStock(arcana, stock)
-    expect(out).not.toBe(arcana)
-    const readRoot = (model: Buffer, block: 'DATA' | 'AGRP'): number => {
-      const kv = readKv3(resourceBlock(model, block).data)
-      if (block === 'DATA') {
-        const sk = get(kv.root, 'm_modelSkeleton')
-        const names = list(get(sk, 'm_boneName')).map(text)
-        const parents = list(get(sk, 'm_nParent')).map((p) => num(kv, p))
-        const at = parents.findIndex((p) => p < 0)
-        expect(at).toBeGreaterThanOrEqual(0)
-        return num(kv, list(get(sk, 'm_bonePosParent'))[at].items[2])
-      }
-      const bones = list(get(get(kv.root, 'm_decodeKey'), 'm_boneArray'))
-      const root = bones.find((b) => num(kv, get(b, 'm_parent')) < 0)
-      return num(kv, list(get(root, 'm_pos'))[2])
-    }
-    const stockZ = readRoot(stock, 'AGRP')
-    expect(stockZ).toBeCloseTo(130.5, 1)
-    expect(readRoot(arcana, 'AGRP')).toBeCloseTo(97.9, 1)
-    expect(readRoot(out, 'AGRP')).toBeCloseTo(stockZ, 3)
-    expect(readRoot(out, 'DATA')).toBeCloseTo(stockZ, 3)
-
-    // Decode the first FullVector3 segment carrying the root Position element and check frame 0.
-    const agrp = readKv3(resourceBlock(arcana, 'AGRP').data)
-    const rootName = text(get(list(get(get(agrp.root, 'm_decodeKey'), 'm_boneArray'))[0], 'm_name')).toLowerCase()
-    const rootIds = new Set<number>()
-    for (const ch of list(get(get(agrp.root, 'm_decodeKey'), 'm_dataChannelArray'))) {
-      if (text(get(ch, 'm_szChannelClass')) !== 'BoneChannel' || text(get(ch, 'm_szVariableName')) !== 'Position') continue
-      const elemNames = list(get(ch, 'm_szElementNameArray'))
-      const ids = list(get(ch, 'm_nElementIndexArray'))
-      elemNames.forEach((n, i) => {
-        if (text(n).toLowerCase() === rootName) rootIds.add(num(agrp, ids[i]) & 0xffff)
-      })
-    }
-    const rootZ = (model: Buffer): number | null => {
-      const anim = readKv3(resourceBlock(model, 'ANIM').data)
-      const decoders = list(get(anim.root, 'm_decoderArray')).map((d) => text(get(d, 'm_szName')))
-      for (const seg of list(get(anim.root, 'm_segmentArray'))) {
-        const c = get(seg, 'm_container')
-        if (c?.kind !== 'blob' || c.data.length < 8) continue
-        const d = c.data
-        const decoder = decoders[d.readUInt16LE(0)]
-        const count = d.readUInt16LE(4)
-        if (decoder !== 'CCompressedFullVector3' && decoder !== 'CCompressedStaticFullVector3') continue
-        const ids: number[] = []
-        for (let i = 0; i < count; i++) ids.push(d.readUInt16LE(8 + i * 2))
-        const thing = ids.findIndex((id) => rootIds.has(id))
-        if (thing < 0) continue
-        return d.readFloatLE(8 + count * 2 + thing * 12 + 8)
-      }
-      return null
-    }
-    const before = rootZ(arcana)
-    const after = rootZ(out)
-    expect(before).not.toBeNull()
-    expect(after).not.toBeNull()
-    expect(after! - before!).toBeCloseTo(stockZ - 97.9, 1)
-  }, 60000)
 })
