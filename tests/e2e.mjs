@@ -414,7 +414,9 @@ async function run() {
       'models/heroes/crystal_maiden/crystal_maiden.vmdl_c',
       'models/props_structures/tower_good.vmdl_c',
       'models/props_gameplay/donkey.vmdl_c',
+      'models/props_gameplay/donkey_dire.vmdl_c',
       'models/props_gameplay/donkey_wings.vmdl_c',
+      'models/props_gameplay/donkey_dire_wings.vmdl_c',
       'models/props_gameplay/default_ward.vmdl_c',
       'particles/ui_mouseactions/selected_ring.vpcf_c'
     ]) assert(paths.includes(expected), `installed VPK overrides stock path ${expected}`)
@@ -423,6 +425,9 @@ async function run() {
     assert(checkVpk.read('models/heroes/juggernaut/juggernaut.vmdl_c')?.length > 100000, 'Juggernaut arcana body copied into stock hero path')
     assert(checkVpk.read('models/heroes/crystal_maiden/crystal_maiden.vmdl_c')?.length > 10000, 'Crystal Maiden persona body copied into stock hero path')
     assert(checkVpk.read('models/props_gameplay/donkey.vmdl_c')?.length > 10000, 'courier ground model installed')
+    assert(checkVpk.read('models/props_gameplay/donkey_dire.vmdl_c')?.length > 10000, 'courier dire ground model installed')
+    assert(checkVpk.read('models/props_gameplay/donkey_wings.vmdl_c')?.length > 10000, 'courier flying model installed')
+    assert(checkVpk.read('models/props_gameplay/donkey_dire_wings.vmdl_c')?.length > 10000, 'courier dire flying model installed')
     assert(checkVpk.read('models/props_gameplay/default_ward.vmdl_c')?.length > 1000, 'ward model installed')
     // Эмблема: кольцо выбора героя вызывает эффект Diretide, а эффекты предметов прикреплены к моделям.
     const ringData = checkVpk.read('particles/ui_mouseactions/selected_ring.vpcf_c')
@@ -471,6 +476,7 @@ async function run() {
     const mapIndex = vpkMod.parseVpkIndex(mapBytes)
     const mapPaths = mapIndex.entries.map((e) => e.path)
     assert(mapPaths.includes('maps/dota.vmap_c'), 'terrain map vmap is renamed to stock maps/dota.vmap_c')
+    assert(mapPaths.every((p) => !/dota_spring/i.test(p)), 'terrain entries carry no dota_spring paths')
     assert(mapPaths.length > 900, `terrain maps/dota.vpk carries the whole terrain overlay (${mapPaths.length} entries, ${(mapBytes.length / 1024 / 1024).toFixed(1)} MB)`)
     const installedEntryCount = verified.entries
     log(`VPK verified: ${verified.entries} files, ${(bytes.length / 1024).toFixed(0)} KB; terrain maps/dota.vpk: ${mapIndex.entries.length} entries, ${(mapBytes.length / 1024 / 1024).toFixed(1)} MB`)

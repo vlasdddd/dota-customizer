@@ -1,13 +1,16 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { VpkArchive } from '../src/main/game/vpk'
 import { buildCatalog } from '../src/main/catalog/build'
 import { displacedSequenceNames, numberedAs, withMotionOf } from '../src/main/game/model-sequences'
 import { asModel } from '../src/main/game/model-anim'
 import type { CatalogData } from '../src/main/catalog/types'
 import { readKv3, numberOf } from '../src/main/game/kv3'
-import { resourceBlock } from '../src/main/game/resource'
+import { references, resourceBlock } from '../src/main/game/resource'
 import { planPack } from '../src/main/pack/planner'
+import { buildTerrainVpk } from '../src/main/pack/installer'
 import { mergedModel } from '../src/main/game/model-merge'
 import type { PackConfig } from '../src/shared/types'
 
@@ -515,6 +518,64 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     expect(seq.acts('attack')).toContain('ACT_DOTA_ATTACK')
     expect(target('run_anim')).toBe('run')
     expect(seq.acts('run')).toContain('ACT_DOTA_RUN')
+  })
+
+  it('Ландшафт: ссылки внутри карты переименовываются из maps/dota_<word> в maps/dota', () => {
+    const mapsDir = path.join(path.dirname(STOCK), 'maps')
+    const built = buildTerrainVpk(path.join(mapsDir, 'dota_spring.vpk'), 'spring')
+    expect(built.entries).toContain('maps/dota.vmap_c')
+    expect(built.entries.some((p) => /dota_spring/i.test(p))).toBe(false)
+    const temp = path.join(os.tmpdir(), `dc-terrain-${process.pid}.vpk`)
+    fs.writeFileSync(temp, built.buffer)
+    try {
+      const map = new VpkArchive(temp)
+      const vmapRefs = references(map.read('maps/dota.vmap_c')!)
+      expect(vmapRefs.some((r) => r.toLowerCase().startsWith('maps/dota/entities/'))).toBe(true)
+      expect(vmapRefs.every((r) => !/dota_spring/i.test(r))).toBe(true)
+      const world = map.read('maps/dota/world.vwrld_c')
+      if (world) expect(references(world).every((r) => !/dota_spring/i.test(r))).toBe(true)
+      map.close()
+    } finally {
+      fs.rmSync(temp, { force: true })
+    }
+  })
+
+  it('Курьеры: меняются все четыре стоковые модели (Radiant/Dire, земля/полёт), нумеруются под донки и получают skin', () => {
+    const courierConfig = (itemId: string, itemName: string): PackConfig => ({
+      id: `cfg:couriers:${itemId}`, category: 'couriers', targetId: itemId, title: itemName, subtitle: '', imageUrl: '', createdAt: 1, updatedAt: 1,
+      selections: [{ itemId, itemName, imageUrl: '', support: 'full' }]
+    })
+    const targets: Record<string, string> = {
+      'models/props_gameplay/donkey.vmdl_c': 'courierGround',
+      'models/props_gameplay/donkey_dire.vmdl_c': 'courierGroundDire',
+      'models/props_gameplay/donkey_wings.vmdl_c': 'courierFlying',
+      'models/props_gameplay/donkey_dire_wings.vmdl_c': 'courierFlyingDire'
+    }
+    const drodo = data.items['10003']!
+    const drodoPlan = planPack([courierConfig('10003', drodo.name)], data, archive)
+    expect(drodoPlan.errors).toEqual([])
+    for (const [target, field] of Object.entries(targets)) {
+      const file = drodoPlan.files.find((f) => f.target === target)
+      const expected = (drodo.apply as any)[field] as string
+      expect(file?.source, target).toBe(expected.toLowerCase().replace(/\.vmdl$/, '.vmdl_c'))
+      expect(file?.renumberSequences, target).toBe(true)
+    }
+    // A courier with distinct Dire models puts its Dire models on the Dire stock paths.
+    const distinct = Object.values(data.items).find((it) => it.prefab === 'courier' && !it.baseItem && it.apply.courierGroundDire && it.apply.courierGroundDire !== it.apply.courierGround)!
+    const distinctPlan = planPack([courierConfig(distinct.id, distinct.name)], data, archive)
+    expect(distinctPlan.files.find((f) => f.target === 'models/props_gameplay/donkey_dire.vmdl_c')?.source)
+      .toBe(distinct.apply.courierGroundDire!.toLowerCase().replace(/\.vmdl$/, '.vmdl_c'))
+    expect(distinctPlan.files.find((f) => f.target === 'models/props_gameplay/donkey.vmdl_c')?.source)
+      .toBe(distinct.apply.courierGround!.toLowerCase().replace(/\.vmdl$/, '.vmdl_c'))
+    // Skin couriers carry their material set.
+    const golden = data.items['10096']!
+    expect(golden.apply.skin).toBeGreaterThan(0)
+    const goldenPlan = planPack([courierConfig('10096', golden.name)], data, archive)
+    expect(goldenPlan.files.find((f) => f.target === 'models/props_gameplay/donkey.vmdl_c')?.skin).toBe(golden.apply.skin)
+    // Star Ladder Grillhound has no bind pose of its own; it still numbers under the donkey.
+    const star = data.items['10159']!
+    const starSource = star.apply.courierGround!.toLowerCase().replace(/\.vmdl$/, '.vmdl_c')
+    expect(numberedAs(archive.read(starSource)!, archive.read('models/props_gameplay/donkey.vmdl_c')!)).not.toBeNull()
   })
 
 })

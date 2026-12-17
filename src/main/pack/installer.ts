@@ -193,18 +193,33 @@ function samePath(a: string, b: string): boolean {
   return path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
 }
 
-/** Собирает maps/dota.vpk из maps/dota_<word>.vpk: vmap переименовывается в стоковый maps/dota.vmap_c. */
+/** The terrain's own paths ("maps/dota_spring/x", "maps/dota_spring.vmap") as the default map's ("maps/dota/x", "maps/dota.vmap"). */
+export function movedTerrainPath(p: string, word: string): string {
+  const from = `maps/dota_${word}`.toLowerCase()
+  const lower = p.toLowerCase()
+  if (lower.startsWith(from)) {
+    const rest = p.slice(from.length)
+    if (!rest || rest.startsWith('/') || rest.startsWith('.')) return `maps/dota${rest}`
+  }
+  return p
+}
+
+/** Собирает maps/dota.vpk из maps/dota_<word>.vpk: пути и ссылки внутри файлов переименовываются в стоковые maps/dota. */
 export function buildTerrainVpk(mapVpkPath: string, word: string): { buffer: Buffer; entryCount: number; entries: string[]; sizeBytes: number } {
   if (!/^[a-z0-9_]+$/i.test(word)) throw new Error('Некорректное имя ландшафта')
   const src = new VpkArchive(mapVpkPath)
   try {
-    const prefix = `maps/dota_${word}`
     const entries: VpkWriteEntry[] = []
     for (const entry of src.list()) {
-      let target = entry.path
-      if (target.toLowerCase().startsWith(prefix)) target = `maps/dota${target.slice(prefix.length)}`
-      const data = src.read(entry.path)
+      const target = movedTerrainPath(entry.path, word)
+      let data = src.read(entry.path)
       if (!data) throw new Error(`Не удалось прочитать ${entry.path} из ${path.basename(mapVpkPath)}`)
+      // Terrain maps name each other by maps/dota_<word>/... paths inside the compiled files. Renaming
+      // only the VPK entry paths leaves the terrain's world/entities/navigation references dangling, so
+      // the game loads the shell but the map has no walkable nav/entities.
+      if (entry.path.toLowerCase().endsWith('_c')) {
+        data = renamed(data, (s) => movedTerrainPath(s, word))
+      }
       entries.push({ path: target, data })
     }
     if (entries.length === 0) throw new Error(`Архив ландшафта ${path.basename(mapVpkPath)} пуст`)

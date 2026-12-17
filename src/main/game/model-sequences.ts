@@ -144,7 +144,13 @@ type Described = ReturnType<typeof described>[number];
  * is neither a run nor an idle (a spawn, a capture). A part with no activity takes the bind pose.
  */
 function standIn(seqs: Described[], act: string | null | undefined): Described | null {
-  if (!act) return seqs.find((s) => !s.act && /bind_?pose$/i.test(s.name)) ?? null;
+  if (!act) {
+    return seqs.find((s) => !s.act && /bind_?pose$/i.test(s.name))
+      ?? seqs.find((s) => !s.act)
+      ?? seqs.find((s) => !s.name.startsWith('@'))
+      ?? seqs[0]
+      ?? null;
+  }
   const by = (a: string) => seqs.find((s) => s.act === a && !s.name.startsWith('@')) ?? seqs.find((s) => s.act === a) ?? null;
   const common = act.replace(/_RARE$/, '');
   // Io's arcana (Benevolent Companion) has no run clip of its own; its idle motion stands in
@@ -428,8 +434,12 @@ export function numberedAs(model: Buffer, plain: Buffer, activeModifiers: Iterab
       if (c.desc.kind !== 'object') return null;
       c.desc.members.set('m_sName', { kind: 'string', value: c.name });
       // played for the plain activity: a courier's idle standing in for the donkey's rare one is
-      // its rare one now, as the donkey's was
-      if (c.act && c.act !== c.from.act) {
+      // its rare one now, as the donkey's was; a part with no activity keeps no activity, so a
+      // placeholder copy of an idle/run clip cannot compete with the real animation
+      if (!c.act) {
+        const acts = member(c.desc, 'm_activityArray');
+        if (acts?.kind === 'array') acts.items = [];
+      } else if (c.act !== c.from.act) {
         for (const a of items(member(c.desc, 'm_activityArray'))) {
           if (a.kind === 'object' && text(member(a, 'm_name')).startsWith('ACT_')) { a.members.set('m_name', { kind: 'string', value: c.act }); break; }
         }

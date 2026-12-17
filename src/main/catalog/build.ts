@@ -256,6 +256,8 @@ function extractApply(raw: KVObject): ItemApplySource {
   let summon: ItemApplySource['summon'] = null
   let courierGround: string | null = null
   let courierFlying: string | null = null
+  let courierGroundDire: string | null = null
+  let courierFlyingDire: string | null = null
   let persona = false
   let terrainWord: string | null = null
   const unsupported: string[] = []
@@ -385,8 +387,15 @@ function extractApply(raw: KVObject): ItemApplySource {
           else unsupported.push(type)
         } else if (type === 'courier' || type === 'courier_flying') {
           if (/\.vmdl$/i.test(modifier)) {
+            const dire = asset.toLowerCase() === 'dire'
             if (type === 'courier') {
-              if (!courierGround) courierGround = modifier
+              if (dire) {
+                if (!courierGroundDire) courierGroundDire = modifier
+              } else if (!courierGround) {
+                courierGround = modifier
+              }
+            } else if (dire) {
+              if (!courierFlyingDire) courierFlyingDire = modifier
             } else if (!courierFlying) {
               courierFlying = modifier
             }
@@ -450,6 +459,8 @@ function extractApply(raw: KVObject): ItemApplySource {
     activities: [...new Set(activities)],
     courierGround,
     courierFlying,
+    courierGroundDire,
+    courierFlyingDire,
     persona,
     terrainWord,
     heroModelOverride: null,
@@ -955,7 +966,9 @@ export interface SupportEvaluation {
 }
 
 const COURIER_STOCK_GROUND = 'models/props_gameplay/donkey.vmdl'
+const COURIER_STOCK_GROUND_DIRE = 'models/props_gameplay/donkey_dire.vmdl'
 const COURIER_STOCK_FLYING = 'models/props_gameplay/donkey_wings.vmdl'
+const COURIER_STOCK_FLYING_DIRE = 'models/props_gameplay/donkey_dire_wings.vmdl'
 
 /** Стоковая модель сущности из npc_units: точное имя, затем npc_<asset>1 / _upgraded и похожие. */
 export function resolveUnitModelFromMap(unitModels: Record<string, string>, asset: string): string | null {
@@ -1337,9 +1350,30 @@ export function evaluateCategoryItemSupport(
   }
 
   if (category === 'couriers') {
-    if (apply.courierGround) addOp(COURIER_STOCK_GROUND, apply.courierGround, 'model')
-    const flying = apply.courierFlying || apply.courierGround
-    if (flying) addOp(COURIER_STOCK_FLYING, flying, 'model')
+    // Default Courier has four stock models: ground/flying for Radiant and Dire. In a match the
+    // server sets the courier's model from its own item table (the default donkey of the player's
+    // team), so all four paths must carry the chosen courier, numbered as their donkey so the
+    // server's animation index plays the courier's own clip.
+    const ground = apply.courierGround
+    const flying = apply.courierFlying || ground
+    const groundDire = apply.courierGroundDire || ground
+    const flyingDire = apply.courierFlyingDire || flying
+    const courierPairs: Array<[string, string | null]> = [
+      [COURIER_STOCK_GROUND, ground],
+      [COURIER_STOCK_GROUND_DIRE, groundDire],
+      [COURIER_STOCK_FLYING, flying],
+      [COURIER_STOCK_FLYING_DIRE, flyingDire]
+    ]
+    for (const [target, source] of courierPairs) {
+      if (!source) continue
+      const before = operations.length
+      addOp(target, source, 'model')
+      if (operations.length > before) {
+        const op = operations[operations.length - 1]
+        op.renumberSequences = true
+        if (apply.skin > 0) op.skin = apply.skin
+      }
+    }
   }
 
   for (const swap of apply.entitySwaps) {

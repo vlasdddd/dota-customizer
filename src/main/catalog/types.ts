@@ -1,6 +1,6 @@
 import type { Attr, CategoryId, CategoryMeta } from '../../shared/types'
 
-export const CATALOG_SCHEMA_VERSION = 12
+export const CATALOG_SCHEMA_VERSION = 13
 
 export interface ParticleSwap {
   /** исходный (стоковый) путь .vpcf из items_game */
@@ -69,6 +69,8 @@ export interface ItemApplySource {
   /** модели курьера (обычная и летающая) из courier/courier_flying */
   courierGround: string | null
   courierFlying: string | null
+  courierGroundDire?: string | null
+  courierFlyingDire?: string | null
   /** предмет-переключатель персоны (persona_selector) */
   persona: boolean
   /** слово ландшафта из map_override: maps/dota.vmap → maps/dota_<word>.vmap */
