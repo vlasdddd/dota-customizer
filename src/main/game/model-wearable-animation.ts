@@ -27,6 +27,7 @@ import { writeKv3 } from './kv3-write'
 import { resourceBlock, resourceBlocks } from './resource'
 import { bakeIdlePose } from './model-idle-pose'
 import { modelBoneNames } from './model-attachments'
+import { joinSkeleton } from './model-merge'
 
 type Num = Extract<Kv3Node, { kind: 'number' }>
 type Arr = Extract<Kv3Node, { kind: 'array' }>
@@ -1294,6 +1295,37 @@ export function hasAnimatedWearableTracks(host: Buffer, donor: Buffer): boolean 
     return donorTracksAnimate(donorSet, hostSet, boneChannels(donorAgr).entries, uniqueBones)
   } catch {
     return false
+  }
+}
+
+
+/**
+ * Adds the extra skeleton bones of animated wearables to the hero body's DATA skeleton only,
+ * leaving its AGRP/ANIM untouched. The game animates the body with the stock animation data
+ * (which the engine reads reliably), while the extra bones keep their baked idle rest pose
+ * and follow their parents so the item mesh stays attached instead of collapsing underground.
+ */
+export function withWearableSkeletons(host: Buffer, donors: Buffer[]): Buffer {
+  if (donors.length === 0) return host
+  let out = host
+  try {
+    if (!resourceBlocks(out).some((b) => b.name === 'DATA')) return host
+    for (const originalDonor of donors) {
+      try {
+        if (!resourceBlocks(originalDonor).some((b) => b.name === 'DATA')) continue
+        const hostBones = modelBoneNames(out)
+        const donor = bakeIdlePose(originalDonor, hostBones)
+        const donorBones = modelBoneNames(donor)
+        if (![...donorBones].some((name) => !hostBones.has(name))) continue
+        const hostKv = readKv3(resourceBlock(out, 'DATA').data)
+        const donorKv = readKv3(resourceBlock(donor, 'DATA').data)
+        if (!joinSkeleton(hostKv, donorKv)) continue
+        out = resourceBlock(out, 'DATA').replace(writeKv3(hostKv))
+      } catch { /* a donor this cannot read leaves the body as it was before that donor */ }
+    }
+    return out
+  } catch {
+    return host
   }
 }
 

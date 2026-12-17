@@ -14,7 +14,7 @@ import { withBodygroups, withoutMeshes } from '../game/model-bodygroups'
 import { withoutCloth } from '../game/model-cloth'
 import { withSkin } from '../game/model-skin'
 import { bakeIdlePose } from '../game/model-idle-pose'
-import { withWearableAnimations } from '../game/model-wearable-animation'
+import { withWearableSkeletons } from '../game/model-wearable-animation'
 import { displacedSequenceNames, numberedAs, withMotionOf } from '../game/model-sequences'
 import { compiledPathFor } from '../catalog/build'
 import { asModel } from '../game/model-anim'
@@ -980,7 +980,7 @@ export class PackInstaller {
               } catch { /* missing optional donor: the rest of the body still builds */ }
             }
             if (donors.length > 0) {
-              try { bytes = withWearableAnimations(bytes, donors) } catch { /* keep the body as it is */ }
+              try { bytes = withWearableSkeletons(bytes, donors) } catch { /* keep the body as it is */ }
             }
           }
           if (entry.kind === 'model' && entry.mergeModels.length > 0) {

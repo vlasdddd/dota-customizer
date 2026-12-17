@@ -57,7 +57,7 @@ export function withBlocks(file: Buffer, blocks: { name: string; data: Buffer }[
 }
 
 /** The skeleton's arrays joined: bones of `from` that `to` lacks go on the end. A bone's new number, by its number in `from`. */
-function joinSkeleton(to: Kv3Block, from: Kv3Block): number[] | null {
+export function joinSkeleton(to: Kv3Block, from: Kv3Block): number[] | null {
   const a = member(to.root, 'm_modelSkeleton');
   const b = member(from.root, 'm_modelSkeleton');
   const names = array(member(a, 'm_boneName'));
