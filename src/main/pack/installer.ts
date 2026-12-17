@@ -15,7 +15,7 @@ import { withoutCloth } from '../game/model-cloth'
 import { withSkin } from '../game/model-skin'
 import { bakeIdlePose } from '../game/model-idle-pose'
 import { withWearableAnimations } from '../game/model-wearable-animation'
-import { numberedAs, withMotionOf } from '../game/model-sequences'
+import { displacedSequenceNames, numberedAs, withMotionOf } from '../game/model-sequences'
 import { compiledPathFor } from '../catalog/build'
 import { asModel } from '../game/model-anim'
 import { renamed } from '../game/resource-rename'
@@ -946,11 +946,16 @@ export class PackInstaller {
           if (entry.kind === 'model' && entry.stripCloth) {
             try { bytes = withoutCloth(bytes) } catch { /* модель без читаемого PHYS остаётся как есть */ }
           }
+          const strip = [...new Set(entry.strip)]
+          let displaced: string[] | undefined
           if (entry.kind === 'model' && entry.renumberSequences) {
             const plain = archive.read(target)
             if (plain) {
-              const renumbered = numberedAs(bytes, plain)
-              if (renumbered) bytes = renumbered
+              const renumbered = numberedAs(bytes, plain, strip)
+              if (renumbered) {
+                bytes = renumbered
+                displaced = displacedSequenceNames(bytes, plain, strip)
+              }
             }
           }
           if (entry.hideModel && entry.kind === 'model') {
@@ -960,10 +965,9 @@ export class PackInstaller {
             const empty = archive.read('models/development/invisiblebox.vmdl_c')
             bytes = empty ?? withoutMeshes(bytes) ?? bytes
           }
-          const strip = [...new Set(entry.strip)]
           if (strip.length > 0) {
             try {
-              bytes = asModel(bytes, strip)
+              bytes = asModel(bytes, strip, displaced)
             } catch { /* модель без читаемых ANIM/ASEQ остаётся как есть */ }
           }
           // Desolation (Arms of Desolation, SF): stock plain sequence names that the server can

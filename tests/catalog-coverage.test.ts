@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import fs from 'node:fs'
 import { VpkArchive } from '../src/main/game/vpk'
 import { buildCatalog } from '../src/main/catalog/build'
-import { numberedAs, withMotionOf } from '../src/main/game/model-sequences'
+import { displacedSequenceNames, numberedAs, withMotionOf } from '../src/main/game/model-sequences'
 import { asModel } from '../src/main/game/model-anim'
 import type { CatalogData } from '../src/main/catalog/types'
 import { readKv3, numberOf } from '../src/main/game/kv3'
@@ -12,6 +12,38 @@ import { mergedModel } from '../src/main/game/model-merge'
 import type { PackConfig } from '../src/shared/types'
 
 const STOCK = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\dota 2 beta\\game\\dota\\pak01_dir.vpk'
+
+function plannedBodyModel(archive: VpkArchive, plain: Buffer, body: { source: string; stripActivities?: string[]; renumberSequences?: boolean }): Buffer {
+  const strip = body.stripActivities || []
+  let out = archive.read(body.source)!
+  expect(out, body.source).not.toBeNull()
+  let displaced: string[] | undefined
+  if (body.renumberSequences) {
+    const numbered = numberedAs(out, plain, strip)
+    expect(numbered).not.toBeNull()
+    out = numbered!
+    displaced = displacedSequenceNames(out, plain, strip)
+  }
+  if (strip.length) out = asModel(out, strip, displaced)
+  return out
+}
+
+function sequenceFacts(buffer: Buffer) {
+  const kv = readKv3(resourceBlock(buffer, 'ASEQ').data)
+  const root: any = kv.root.kind === 'object' ? kv.root : null
+  const names: string[] = root?.members.get('m_localSequenceNameArray')?.items?.map((x: any) => (x.kind === 'string' ? x.value : '')) || []
+  const byName = new Map<string, string[]>()
+  for (const d of root?.members.get('m_localS1SeqDescArray')?.items || []) {
+    if (d?.kind !== 'object') continue
+    const name = d.members.get('m_sName')?.kind === 'string' ? d.members.get('m_sName').value : ''
+    const acts = d.members.get('m_activityArray')?.kind === 'array'
+      ? d.members.get('m_activityArray').items.map((a: any) => a?.kind === 'object' && a.members.get('m_name')?.kind === 'string' ? a.members.get('m_name').value : '')
+      : []
+    byName.set(name, acts)
+  }
+  return { names, acts: (name: string) => byName.get(name) || [] }
+}
+
 
 function heroConfig(targetId: string, title: string, slot: string, itemId: string, itemName: string): PackConfig {
   return {
@@ -389,4 +421,100 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     expect(body?.overlayAnimations).toEqual(['models/items/antimage_female/balisong_huntress/am_balisong_weapon.vmdl_c'])
     expect(body?.stripActivities).toEqual(['monster_weapon'])
   })
+  it('Lifestealer Automaton Persona: модель нумеруется как стоковый герой без null', () => {
+    const slot = data.heroes.life_stealer.slots.find((s) => s.itemIds.includes('31136'))!
+    const plan = planPack([heroConfig('life_stealer', 'Lifestealer', slot.id, '31136', 'Lifestealer Automaton Persona')], data, archive)
+    expect(plan.errors).toEqual([])
+    const body = plan.files.find((f) => f.target === 'models/heroes/life_stealer/life_stealer.vmdl_c')
+    expect(body?.source).toContain('ls_carnival_body')
+    const plain = archive.read(body!.target)!
+    const installed = plannedBodyModel(archive, plain, body!)
+    const stock = sequenceFacts(plain)
+    const seq = sequenceFacts(installed)
+    for (const name of ['run_anim', 'idle_anim', 'attack_anim']) {
+      const target = seq.names[stock.names.indexOf(name)]
+      expect(target, name).toBeTruthy()
+      expect(seq.acts(target).some((a) => a.startsWith('ACT_')), `${name} -> ${target}`).toBe(true)
+    }
+  })
+
+  it('QoP Eminence of Ristul: хлыст по земле (idle_alt), loadout, spawn и 2022-стиль', () => {
+    const plan = planPack([setConfig('queenofpain', 'Queen of Pain', [
+      ['shoulder', '23697', 'Bloodfeather Frock'],
+      ['back', '12930', 'Eminence of Ristul']
+    ])], data, archive)
+    expect(plan.errors).toEqual([])
+    const body = plan.files.find((f) => f.target === 'models/heroes/queenofpain/queenofpain.vmdl_c')
+    expect(body?.source).toContain('queenofpain_arcana')
+    expect(body?.stripActivities).toEqual(expect.arrayContaining(['arcana', 'qop_2022']))
+    const plain = archive.read(body!.target)!
+    const installed = plannedBodyModel(archive, plain, body!)
+    const stock = sequenceFacts(plain)
+    const seq = sequenceFacts(installed)
+    const target = (name: string) => seq.names[stock.names.indexOf(name)]
+    expect(target('idle_alt')).toBe('qop_arc_idle_rare_2022')
+    expect(seq.acts(target('idle_alt'))).toContain('ACT_DOTA_IDLE_RARE')
+    expect(target('idle1')).toBe('qop_arc_idle_2022')
+    expect(target('run_anim')).toBe('qop_arc_run_2022')
+    expect(target('loadout')).toBe('qop_arc_loadout_2022')
+    expect(target('loadout_spawn')).toBe('qop_arc_loadout_spawn_2022')
+    expect(seq.acts(target('loadout_spawn'))).toContain('ACT_DOTA_SPAWN')
+  })
+
+  it('Juggernaut Bladeform Legacy: меч на 485, лоадаут, спавн и редкие idle', () => {
+    const plan = planPack([heroConfig('juggernaut', 'Juggernaut', 'hero_base', '9059', 'Bladeform Legacy')], data, archive)
+    expect(plan.errors).toEqual([])
+    const body = plan.files.find((f) => f.target === 'models/heroes/juggernaut/juggernaut.vmdl_c')
+    expect(body?.source).toContain('juggernaut_arcana')
+    expect(body?.stripActivities).toEqual(expect.arrayContaining(['arcana', 'arcana_style']))
+    const plain = archive.read(body!.target)!
+    const installed = plannedBodyModel(archive, plain, body!)
+    const stock = sequenceFacts(plain)
+    const seq = sequenceFacts(installed)
+    const target = (name: string) => seq.names[stock.names.indexOf(name)]
+    expect(target('loadout_default_anim')).toBe('arcana_loadout_v3')
+    expect(seq.acts('arcana_loadout_v3')).toContain('ACT_DOTA_LOADOUT')
+    expect(seq.acts('arcana_loadout_v3')).not.toContain('arcana_style')
+    expect(target('loadout_default_spawn_anim')).toBe('arcana_loadout_spawn_v2')
+    expect(target('spawn01_anim')).toBe('arcana_spawn')
+    expect(seq.acts('arcana_spawn')).toContain('ACT_DOTA_SPAWN')
+    expect(seq.acts('arcana_spawn')).not.toContain('arcana')
+    expect(target('idle_spin_sword')).toBe('idle_agg_spin_sword')
+    expect(target('idle2_anim')).toBe('idle2_reverse_rare')
+    expect(seq.acts('idle_reverse_injured')).toEqual(expect.arrayContaining(['ACT_DOTA_IDLE', 'injured']))
+  })
+
+  it('Lina Fiery Soul: пламя сжигает старую стойку, но оставляет стойку с огнём и эмоцию на лице', () => {
+    const plan = planPack([heroConfig('lina', 'Lina', 'hero_base', '4794', 'Fiery Soul of the Slayer')], data, archive)
+    const body = plan.files.find((f) => f.target === 'models/heroes/lina/lina.vmdl_c')
+    const plain = archive.read(body!.target)!
+    const installed = plannedBodyModel(archive, plain, body!)
+    const stock = sequenceFacts(plain)
+    const seq = sequenceFacts(installed)
+    expect(seq.names[stock.names.indexOf('loadout')]).toBe('loadout_fierysoul_anim')
+    expect(seq.acts('loadout_fierysoul_anim')).toEqual(['ACT_DOTA_LOADOUT'])
+    expect(seq.acts('loadout')).not.toContain('ACT_DOTA_LOADOUT')
+    expect(seq.acts('loadout_alt_facial')).toEqual(['ACT_DOTA_LOADOUT'])
+    expect(seq.names[stock.names.indexOf('loadout_spawn')]).toBe('loadout_spawn_fiery_soul')
+    expect(seq.acts('loadout_spawn_fiery_soul')).toEqual(expect.arrayContaining(['ACT_DOTA_SPAWN', 'loadout']))
+  })
+
+  it('Anti-Mage Kirin: активный модификатор персоны не стирает стоковые анимации', () => {
+    const slot = data.heroes.antimage.slots.find((s) => s.itemIds.includes('34227'))!
+    const plan = planPack([heroConfig('antimage', 'Anti-Mage', slot.id, '34227', 'Кириновые наплечники и пояс')], data, archive)
+    expect(plan.errors).toEqual([])
+    const body = plan.files.find((f) => f.target === 'models/heroes/antimage/antimage.vmdl_c')
+    const plain = archive.read(body!.target)!
+    const installed = plannedBodyModel(archive, plain, body!)
+    const stock = sequenceFacts(plain)
+    const seq = sequenceFacts(installed)
+    const target = (name: string) => seq.names[stock.names.indexOf(name)]
+    expect(target('idle_anim')).toBe('idle')
+    expect(seq.acts('idle')).toContain('ACT_DOTA_IDLE')
+    expect(target('attack_anim')).toBe('attack')
+    expect(seq.acts('attack')).toContain('ACT_DOTA_ATTACK')
+    expect(target('run_anim')).toBe('run')
+    expect(seq.acts('run')).toContain('ACT_DOTA_RUN')
+  })
+
 })

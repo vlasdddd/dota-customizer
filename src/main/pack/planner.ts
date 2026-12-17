@@ -384,8 +384,9 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         const bodyOp = baseOperations.find((op) => op.target === heroModelTarget && op.kind === 'model')
         if (bodyOp) {
           bodyOp.stripActivities = [...new Set([...(bodyOp.stripActivities || []), ...activityMods])]
+          bodyOp.renumberSequences = true
         } else if (archive.has(heroModelTarget)) {
-          baseOperations.push({ target: heroModelTarget, source: heroModelTarget, kind: 'model', stripActivities: activityMods })
+          baseOperations.push({ target: heroModelTarget, source: heroModelTarget, kind: 'model', stripActivities: activityMods, renumberSequences: true })
         }
       }
 
