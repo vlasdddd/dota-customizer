@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Animation tracks of an animated wearable carried by the hero body.
  *
  * Immortal items whose `visuals` set `skip_model_combine: 1` (Sniper's Ardalan Interpack, its
@@ -57,7 +57,12 @@ const floats = (kv: Kv3Block, n: Kv3Node | undefined, count: number, fallback: n
 function numberLike(like: Num | undefined, value: number): Num {
   if (!like || (!like.cell && !like.raw && like.type !== 26 && like.type !== 27)) {
     const raw = Buffer.alloc(4)
-    raw.writeInt32LE(Math.trunc(value), 0)
+    const int = Math.trunc(value)
+    if (int > 0x7fffffff || int < -0x80000000) {
+      raw.writeUInt32LE(int >>> 0, 0)
+      return { kind: 'number', type: 12, cell: null, typeAt: null, raw }
+    }
+    raw.writeInt32LE(int, 0)
     return { kind: 'number', type: 11, cell: null, typeAt: null, raw }
   }
   const width = like.cell?.width ?? like.raw?.length ?? 4
@@ -501,37 +506,12 @@ function subsetSegmentData(decoder: DecoderName, data: Buffer, count: number, fr
   return Buffer.concat(out)
 }
 
-function packedTurn(b: Buffer, at: number): number[] {
-  const raw = (i: number) => b.readUInt16LE(at + i * 2)
-  const part = (i: number) => {
-    const v = ((raw(i) & 0x7fff) - 16384) * Math.SQRT1_2 / 16383
-    return Math.fround(v)
-  }
-  const top = (i: number) => (raw(i) & 0x8000) !== 0
-  const x = part(0), y = part(1), z = part(2)
-  const rest = Math.fround(Math.sqrt(Math.max(0, 1 - x * x - y * y - z * z)))
-  const w = top(2) ? -rest : rest
-  if (top(0) && top(1)) return [y, z, w, x]
-  if (top(0)) return [z, w, x, y]
-  if (top(1)) return [w, x, y, z]
-  return [x, y, z, w]
-}
 
-function decodeQuat(decoder: DecoderName, data: Buffer, thing: number, count: number, frame: number): number[] | null {
-  if (decoder === 'CCompressedAnimQuaternion') {
-    const at = (frame * count + thing) * 6
-    return at + 6 <= data.length ? packedTurn(data, at) : null
-  }
-  if (decoder === 'CCompressedStaticQuaternion') {
-    const at = thing * 6
-    return at + 6 <= data.length ? packedTurn(data, at) : null
-  }
-  if (decoder === 'CCompressedFullQuaternion') {
-    const at = (frame * count + thing) * 16
-    if (at + 16 > data.length) return null
-    return [data.readFloatLE(at), data.readFloatLE(at + 4), data.readFloatLE(at + 8), data.readFloatLE(at + 12)]
-  }
-  return null
+const truth = (n: Kv3Node | undefined): boolean => {
+  if (!n) return false
+  if (n.kind === 'other') return n.type === 13 || (n.type === 2 && n.value === 1)
+  if (n.kind === 'number') return n.type === 16 || n.type === 18 || n.type === 27
+  return false
 }
 
 interface RawSegment {
@@ -546,13 +526,12 @@ interface RawSegment {
   node: Obj
 }
 
-function readSegments(animKv: Kv3Block): { decoderNames: string[]; segments: Obj[]; clips: Obj[] } {
+function readSegments(animKv: Kv3Block): { decoderNames: string[]; segments: Obj[] } {
   const decoderNodes = list(get(animKv.root, 'm_decoderArray'))
   const decoderNames = decoderNodes.map((d) => text(get(d, 'm_szName')))
   return {
     decoderNames,
-    segments: list(get(animKv.root, 'm_segmentArray')).filter((s): s is Obj => s.kind === 'object'),
-    clips: list(get(animKv.root, 'm_animArray')).filter((c): c is Obj => c.kind === 'object')
+    segments: list(get(animKv.root, 'm_segmentArray')).filter((s): s is Obj => s.kind === 'object')
   }
 }
 
@@ -581,17 +560,28 @@ function segmentAt(kv: Kv3Block, decoderNames: string[], node: Obj): RawSegment 
   }
 }
 
+interface ClipBlock {
+  first: number
+  last: number
+  segments: number[]
+  node: Obj
+}
+
 interface ClipInfo {
   node: Obj
   name: string
   key: string
   frames: number
+  fps: number
+  /** Clip's own activities plus those of every ASEQ sequence that fetches it. */
   activities: string[]
-  blocks: Array<{ first: number; last: number; segments: number[]; node: Obj }>
+  seqNames: string[]
+  looping: boolean
+  blocks: ClipBlock[]
 }
 
-function clipActivities(clip: Obj): string[] {
-  return list(get(clip, 'm_activityArray'))
+function activityNames(node: Kv3Node | undefined): string[] {
+  return list(get(node, 'm_activityArray'))
     .map((a) => {
       if (a.kind === 'string') return a.value
       if (a.kind === 'object') return text(get(a, 'm_name'))
@@ -604,14 +594,86 @@ function normalizeClipName(name: string): string {
   return name.toLowerCase().replace(/^@+/, '')
 }
 
-function readClips(kv: Kv3Block): ClipInfo[] {
-  const out: ClipInfo[] = []
+interface AnimationSet {
+  kv: Kv3Block
+  decoderNames: string[]
+  segments: Obj[]
+  clips: ClipInfo[]
+  clipsByKey: Map<string, ClipInfo[]>
+  seqClips: Map<string, string[]>
+}
+
+function inferredActivities(name: string): string[] {
+  const key = name.toLowerCase()
+  if (/bind_pose|bindpose/.test(key)) return []
+  const out: string[] = []
+  if (/loadout/.test(key)) out.push('ACT_DOTA_LOADOUT')
+  if (/spawn/.test(key)) out.push('ACT_DOTA_SPAWN')
+  if (/(^|[_@])idle/.test(key)) out.push('ACT_DOTA_IDLE')
+  if (/run|walk/.test(key)) out.push('ACT_DOTA_RUN')
+  if (/attack/.test(key)) out.push('ACT_DOTA_ATTACK')
+  if (/death|_die|^die/.test(key)) out.push('ACT_DOTA_DIE')
+  return out
+}
+
+function readAnimationSet(model: Buffer, inferActivity = false): AnimationSet | null {
+  if (!resourceBlocks(model).some((b) => b.name === 'ANIM')) return null
+  const kv = readKv3(resourceBlock(model, 'ANIM').data)
+  const { decoderNames, segments } = readSegments(kv)
+  const seqActs = new Map<string, Set<string>>()
+  const seqNames = new Map<string, Set<string>>()
+  const seqLoop = new Map<string, boolean>()
+  const seqClips = new Map<string, string[]>()
+
+  if (resourceBlocks(model).some((b) => b.name === 'ASEQ')) {
+    try {
+      const seqKv = readKv3(resourceBlock(model, 'ASEQ').data)
+      const names = list(get(seqKv.root, 'm_localSequenceNameArray')).map(text)
+      for (const desc of list(get(seqKv.root, 'm_localS1SeqDescArray'))) {
+        if (desc.kind !== 'object') continue
+        const seqName = text(get(desc, 'm_sName'))
+        const acts = activityNames(desc)
+        const loop = truth(get(get(desc, 'm_flags'), 'm_bLooping'))
+        const refs = list(get(get(desc, 'm_fetch'), 'm_localReferenceArray')).map((n) => num(seqKv, n))
+        const keys: string[] = []
+        for (const ref of refs) {
+          const clipName = names[ref]
+          if (!clipName) continue
+          const key = normalizeClipName(clipName)
+          if (key && !keys.includes(key)) keys.push(key)
+        }
+        if (!keys.length) continue
+        if (seqName) {
+          const seqKey = seqName.toLowerCase()
+          const existing = seqClips.get(seqKey) || []
+          for (const key of keys) if (!existing.includes(key)) existing.push(key)
+          seqClips.set(seqKey, existing)
+        }
+        for (const key of keys) {
+          if (acts.length) {
+            const set = seqActs.get(key) || new Set<string>()
+            for (const act of acts) set.add(act)
+            seqActs.set(key, set)
+          }
+          if (seqName) {
+            const set = seqNames.get(key) || new Set<string>()
+            set.add(seqName)
+            seqNames.set(key, set)
+          }
+          if (loop) seqLoop.set(key, true)
+        }
+      }
+    } catch { /* sequences unreadable: clip names and own activities still work */ }
+  }
+
+  const clips: ClipInfo[] = []
   for (const node of list(get(kv.root, 'm_animArray'))) {
     if (node.kind !== 'object') continue
     const name = text(get(node, 'm_name'))
     const pdata = get(node, 'm_pData')
     if (!name || pdata?.kind !== 'object') continue
-    const blocks: ClipInfo['blocks'] = []
+    const key = normalizeClipName(name)
+    const blocks: ClipBlock[] = []
     for (const block of list(get(pdata, 'm_frameblockArray'))) {
       if (block.kind !== 'object') continue
       blocks.push({
@@ -621,217 +683,194 @@ function readClips(kv: Kv3Block): ClipInfo[] {
         node: block
       })
     }
-    out.push({ node, name, key: normalizeClipName(name), frames: num(kv, get(pdata, 'm_nFrames')), activities: clipActivities(node), blocks })
-  }
-  return out
-}
-
-function findBlock(clip: ClipInfo, frame: number) {
-  return clip.blocks.find((b) => frame >= b.first && frame <= b.last)
-}
-
-function quatError(a: number[], b: number[]): number {
-  const dot = Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3])
-  return 1 - Math.min(1, dot)
-}
-
-function rotationAt(
-  kv: Kv3Block,
-  clip: ClipInfo,
-  segments: Obj[],
-  decoderNames: string[],
-  elementId: number,
-  frame: number
-): number[] | null {
-  const block = findBlock(clip, frame)
-  if (!block) return null
-  const localFrame = frame - block.first
-  let last: number[] | null = null
-  for (const index of block.segments) {
-    const seg = segments[index]
-    if (!seg) continue
-    const raw = segmentAt(kv, decoderNames, seg)
-    if (!raw || !raw.decoder.includes('Quaternion')) continue
-    const thing = raw.ids.indexOf(elementId)
-    if (thing < 0) continue
-    const frames = block.last - block.first + 1
-    if (raw.data.length !== expectedDataLength(raw.decoder, raw.count, frames)) continue
-    const q = decodeQuat(raw.decoder, raw.data, thing, raw.count, localFrame)
-    if (q) last = q
-  }
-  return last
-}
-
-interface ComparableShared {
-  bone: string
-  donorElement: number
-  hostElement: number
-}
-
-function comparableShared(
-  donorBones: Obj[],
-  donorNames: Map<string, number>,
-  hostBones: Obj[],
-  hostNames: Map<string, number>,
-  donorAgrKv: Kv3Block,
-  hostAgrKv: Kv3Block,
-  donorBoneChannels: BoneChannelMap,
-  hostBoneChannels: BoneChannelMap
-): ComparableShared[] {
-  const out: ComparableShared[] = []
-  for (const [donorElement, target] of donorBoneChannels.entries) {
-    if (target.kind !== 'rotation') continue
-    const dIdx = donorNames.get(target.bone.toLowerCase())
-    const hIdx = hostNames.get(target.bone.toLowerCase())
-    if (dIdx === undefined || hIdx === undefined) continue
-    // Local tracks agree only when a shared bone hangs from the same parent bone in both models
-    // (the item skeleton's partial roots are in model space instead).
-    const dParentNum = Math.trunc(num(donorAgrKv, get(donorBones[dIdx], 'm_parent')))
-    const hParentNum = Math.trunc(num(hostAgrKv, get(hostBones[hIdx], 'm_parent')))
-    const dParentName = dParentNum >= 0 ? text(get(donorBones[dParentNum], 'm_name')).toLowerCase() : ''
-    const hParentName = hParentNum >= 0 ? text(get(hostBones[hParentNum], 'm_name')).toLowerCase() : ''
-    if (dParentName !== hParentName) continue
-    let hostElement = -1
-    for (const [id, t] of hostBoneChannels.entries) {
-      if (t.kind === 'rotation' && t.bone.toLowerCase() === target.bone.toLowerCase()) { hostElement = id; break }
+    const own = activityNames(node)
+    let acts = [...new Set([...own, ...(seqActs.get(key) || [])])]
+    // A few item clips carry no ACT_* list at all (custom loadout/idle clips, costume pieces);
+    // infer the plain activity from their name only for donors, never for the hero clips.
+    if (inferActivity && !acts.some((a) => a.startsWith('ACT_'))) {
+      acts = [...new Set([...acts, ...inferredActivities(`${name} ${[...(seqNames.get(key) || [])].join(' ')}`)])]
     }
-    if (hostElement < 0) continue
-    out.push({ bone: target.bone.toLowerCase(), donorElement, hostElement })
+    const fps = num(kv, get(node, 'fps')) || 30
+    clips.push({
+      node,
+      name,
+      key,
+      frames: num(kv, get(pdata, 'm_nFrames')),
+      fps,
+      activities: acts,
+      seqNames: [...(seqNames.get(key) || [])],
+      looping: truth(get(get(node, 'm_flags'), 'm_bLooping')) || Boolean(seqLoop.get(key)),
+      blocks
+    })
   }
-  return out
+  const clipsByKey = new Map<string, ClipInfo[]>()
+  for (const clip of clips) {
+    const arr = clipsByKey.get(clip.key) || []
+    arr.push(clip)
+    clipsByKey.set(clip.key, arr)
+  }
+  return { kv, decoderNames, segments, clips, clipsByKey, seqClips }
 }
 
-function trackError(
-  donorKv: Kv3Block,
-  donorClip: ClipInfo,
-  donorSegments: Obj[],
-  donorDecoders: string[],
-  hostKv: Kv3Block,
-  hostClip: ClipInfo,
-  hostSegments: Obj[],
-  hostDecoders: string[],
-  shared: ComparableShared[]
-): number | null {
-  if (shared.length === 0 || donorClip.frames !== hostClip.frames) return null
-  const frames = [0, Math.floor((donorClip.frames - 1) / 3), Math.floor(((donorClip.frames - 1) * 2) / 3), donorClip.frames - 1]
-  let sum = 0
-  let count = 0
-  for (const s of shared) {
-    for (const frame of frames) {
-      const a = rotationAt(donorKv, donorClip, donorSegments, donorDecoders, s.donorElement, frame)
-      const b = rotationAt(hostKv, hostClip, hostSegments, hostDecoders, s.hostElement, frame)
-      if (!a || !b) continue
-      sum += quatError(a, b)
-      count++
-    }
-  }
-  return count >= 2 ? sum / count : null
+/** Whether `dst` is the same activity set as `src`, ignoring order. */
+function sameActivities(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false
+  const set = new Set(a)
+  return b.every((x) => set.has(x))
+}
+
+function badClipName(name: string): number {
+  return /(copy|portrait|rare|alt\d*|statue|versus|injured|aggressive|debut|quest|scifi|mgc|arcana|taunt|empty|hidden|test)/i.test(name) ? 1 : 0
 }
 
 /**
- * Copies a donor's unique-bone channels into host clips that correspond to one of its clips.
- * Returns whether any segment was added.
+ * Host clips a donor clip corresponds to: same clip name, the same sequence name, a copy variant,
+ * or (the common case for own item loops) the same ACT_* activity even when the loop is shorter or
+ * longer than the hero's clip. Returns up to a handful of equally plain candidates.
  */
-function overlayClip(
-  hostAnimKv: Kv3Block,
-  hostSeg: { decoderNames: string[]; segments: Obj[] },
-  donorAnimKv: Kv3Block,
-  donorSeg: { decoderNames: string[]; segments: Obj[] },
-  donorClip: ClipInfo,
-  hostClip: ClipInfo,
-  donorTargets: Map<number, { kind: BoneKind; bone: string }>,
-  addedByBone: Map<string, AddedBone>,
-  hostDecoderNames: string[],
-  nextUnique: { value: number }
-): boolean {
-  let changed = false
-  for (const hostBlock of hostClip.blocks) {
-    const donorBlock = donorClip.blocks.find((b) => b.first === hostBlock.first && b.last === hostBlock.last)
-    if (!donorBlock) continue
-    const frames = hostBlock.last - hostBlock.first + 1
-    if (frames <= 0) continue
-    for (const segIndex of donorBlock.segments) {
-      const node = donorSeg.segments[segIndex]
-      if (!node) continue
-      const raw = segmentAt(donorAnimKv, donorSeg.decoderNames, node)
-      if (!raw) continue
-      if (raw.data.length !== expectedDataLength(raw.decoder, raw.count, frames)) continue
-      if (!raw.decoder.includes('Quaternion') && !raw.decoder.includes('Vector') && !raw.decoder.includes('Float')) continue
-
-      const chosen: number[] = []
-      const hostIds: number[] = []
-      const hostChannelKinds: BoneKind[] = []
-      for (let thing = 0; thing < raw.count; thing++) {
-        const target = donorTargets.get(raw.ids[thing])
-        if (!target) continue
-        const added = addedByBone.get(target.bone.toLowerCase())
-        if (!added) continue
-        // Only carry bones absent from the host: shared bones already have the host's own tracks.
-        const hostEntry = added.elements[target.kind]
-        if (!hostEntry) continue
-        chosen.push(thing)
-        hostIds.push(hostEntry.id)
-        hostChannelKinds.push(target.kind)
-      }
-      if (chosen.length === 0) continue
-      const kind = hostChannelKinds[0]
-      if (!hostChannelKinds.every((k) => k === kind)) continue
-      const subset = subsetSegmentData(raw.decoder, raw.data, raw.count, frames, chosen)
-      if (!subset) continue
-
-      let hostDecoderIndex = hostDecoderNames.findIndex((n) => n === raw.decoder)
-      if (hostDecoderIndex < 0) {
-        const donorDecoderNode = list(get(donorAnimKv.root, 'm_decoderArray')).find((d) => text(get(d, 'm_szName')) === raw.decoder)
-        const hostDecoderArray = get(hostAnimKv.root, 'm_decoderArray') as Arr | undefined
-        if (!hostDecoderArray || !donorDecoderNode) continue
-        hostDecoderArray.items.push(detached(donorAnimKv, donorDecoderNode))
-        hostDecoderNames.push(raw.decoder)
-        hostDecoderIndex = hostDecoderNames.length - 1
-      }
-
-      const count = chosen.length
-      const container = Buffer.alloc(8 + count * 2 + subset.length)
-      container.writeUInt16LE(hostDecoderIndex, 0)
-      container.writeUInt16LE(raw.format, 2)
-      container.writeUInt16LE(count, 4)
-      container.writeUInt16LE(container.length, 6)
-      for (let i = 0; i < count; i++) container.writeUInt16LE(hostIds[i], 8 + i * 2)
-      subset.copy(container, 8 + count * 2)
-
-      let mask = 0
-      for (let i = 0; i < chosen.length; i++) {
-        const target = donorTargets.get(raw.ids[chosen[i]])!
-        mask = (mask | (addedByBone.get(target.bone.toLowerCase())!.elements[target.kind].mask >>> 0)) >>> 0
-      }
-      const template = raw.node
-      const newSegment = detached(donorAnimKv, template) as Obj
-      const uniqueIndex = ++nextUnique.value
-      const setMember = (key: string, value: number) => {
-        const old = newSegment.members.get(key)
-        newSegment.members.set(key, numberLike(old?.kind === 'number' ? old : undefined, value))
-      }
-      setMember('m_nUniqueFrameIndex', uniqueIndex)
-      setMember('m_nLocalElementMasks', mask)
-      setMember('m_nLocalChannel', kind === 'position' ? 0 : kind === 'rotation' ? 1 : 2)
-      const oldContainer = newSegment.members.get('m_container')
-      newSegment.members.set('m_container', {
-        kind: 'blob',
-        data: container,
-        ...(oldContainer?.flag !== undefined ? { flag: oldContainer.flag } : {})
-      })
-      // The host keeps segment indices in a typed INT32 array; append a number of the same shape.
-      const hostSegments = get(hostAnimKv.root, 'm_segmentArray') as Arr
-      hostSegments.items.push(newSegment)
-      const newIndex = hostSegments.items.length - 1
-      const indexArray = get(hostBlock.node, 'm_segmentIndexArray') as Arr
-      const like = indexArray.items[indexArray.items.length - 1]
-      indexArray.items.push(numberLike(like?.kind === 'number' ? like : undefined, newIndex))
-      changed = true
+function hostClipsForDonor(donorClip: ClipInfo, host: AnimationSet): ClipInfo[] {
+  const chosen = new Map<string, ClipInfo>()
+  const add = (clip: ClipInfo) => chosen.set(`${clip.name}\0${clip.frames}`, clip)
+  for (const clip of host.clipsByKey.get(donorClip.key) || []) add(clip)
+  for (const seqName of donorClip.seqNames) {
+    for (const key of host.seqClips.get(seqName.toLowerCase()) || []) {
+      for (const clip of host.clipsByKey.get(key) || []) add(clip)
     }
   }
-  return changed
+  // Copy variants (`..._copy_for_rarity`) of an exact/sequence match play the same motion.
+  for (const base of [...chosen.values()]) {
+    for (const clip of host.clips) {
+      if (!clip.key.startsWith(`${base.key}_`)) continue
+      if (!sameActivities(clip.activities, base.activities)) continue
+      add(clip)
+    }
+  }
+  if (chosen.size > 0) return [...chosen.values()]
+
+  const donorActs = new Set(donorClip.activities.filter((a) => a.startsWith('ACT_')))
+  if (donorActs.size === 0) return []
+  const donorMods = new Set(donorClip.activities.filter((a) => !a.startsWith('ACT_')))
+  const scored = host.clips
+    .filter((c) => c.activities.some((a) => donorActs.has(a)))
+    .map((c) => {
+      const acts = c.activities.filter((a) => a.startsWith('ACT_'))
+      const mods = c.activities.filter((a) => !a.startsWith('ACT_'))
+      const extraAct = acts.filter((a) => !donorActs.has(a)).length
+      const extraMod = mods.filter((a) => !donorMods.has(a)).length
+      const missingMod = [...donorMods].filter((m) => !mods.includes(m)).length
+      const score = [extraAct, extraMod, missingMod, badClipName(c.name), Math.abs(c.frames - donorClip.frames)]
+      return { c, score }
+    })
+  if (!scored.length) return []
+  scored.sort((a, b) => {
+    for (let i = 0; i < a.score.length; i++) if (a.score[i] !== b.score[i]) return a.score[i] - b.score[i]
+    return a.c.name.length - b.c.name.length
+  })
+  const best = scored[0].score
+  const tied = scored.filter((s) => s.score.every((v, i) => v === best[i])).slice(0, 8)
+  return tied.map((s) => s.c)
 }
 
+function half(bits: number): number {
+  const sign = bits & 0x8000 ? -1 : 1
+  const power = (bits >> 10) & 31
+  const rest = (bits & 1023) / 1024
+  if (power === 0) return Math.fround(sign * rest * 2 ** -14)
+  if (power === 31) return rest === 0 ? sign * Infinity : NaN
+  return Math.fround(sign * (1 + rest) * 2 ** (power - 15))
+}
+
+function packedTurn(b: Buffer, at: number): number[] {
+  const raw = (i: number) => b.readUInt16LE(at + i * 2)
+  const part = (i: number) => Math.fround((((raw(i) & 0x7fff) - 16384) * Math.SQRT1_2) / 16383)
+  const top = (i: number) => (raw(i) & 0x8000) !== 0
+  const x = part(0), y = part(1), z = part(2)
+  const rest = Math.fround(Math.sqrt(Math.max(0, 1 - x * x - y * y - z * z)))
+  const w = top(2) ? -rest : rest
+  if (top(0) && top(1)) return [y, z, w, x]
+  if (top(0)) return [z, w, x, y]
+  if (top(1)) return [w, x, y, z]
+  return [x, y, z, w]
+}
+
+/** Packs a unit quaternion into the six bytes of CCompressedAnimQuaternion. */
+function packQuat(q: number[]): Buffer {
+  let len = Math.hypot(q[0], q[1], q[2], q[3])
+  if (!Number.isFinite(len) || len < 1e-8) return Buffer.from([0, 0, 0x80, 0x3f, 0, 0])
+  const n = q.map((v) => v / len)
+  let omit = 0
+  for (let i = 1; i < 4; i++) if (Math.abs(n[i]) > Math.abs(n[omit])) omit = i
+  const cases: Record<number, { parts: number[]; t0: number; t1: number }> = {
+    0: { parts: [n[1], n[2], n[3]], t0: 0, t1: 1 }, // omitted x -> decoder [w, x, y, z]
+    1: { parts: [n[2], n[3], n[0]], t0: 1, t1: 0 }, // omitted y -> decoder [z, w, x, y]
+    2: { parts: [n[3], n[0], n[1]], t0: 1, t1: 1 }, // omitted z -> decoder [y, z, w, x]
+    3: { parts: [n[0], n[1], n[2]], t0: 0, t1: 0 } // omitted w -> decoder [x, y, z, w]
+  }
+  const c = cases[omit]
+  const quant = (v: number): number => {
+    const raw = Math.round((v * 16383) / Math.SQRT1_2) + 16384
+    return raw < 0 ? 0 : raw > 32767 ? 32767 : raw
+  }
+  const sign = n[omit] < 0 ? 1 : 0
+  const out = Buffer.alloc(6)
+  out.writeUInt16LE(quant(c.parts[0]) | (c.t0 << 15), 0)
+  out.writeUInt16LE(quant(c.parts[1]) | (c.t1 << 15), 2)
+  out.writeUInt16LE(quant(c.parts[2]) | (sign << 15), 4)
+  return out
+}
+
+function halfFromFloat(value: number): number {
+  const f = Math.fround(value)
+  if (Number.isNaN(f)) return 0x7e00
+  if (!Number.isFinite(f)) return f < 0 ? 0xfc00 : 0x7c00
+  const bits = new Uint32Array(new Float32Array([f]).buffer)[0]
+  const sign = (bits >>> 16) & 0x8000
+  const exp = (bits >>> 23) & 0xff
+  const mant = bits & 0x7fffff
+  let e = exp - 127 + 15
+  if (e >= 31) return sign | 0x7c00
+  if (e > 0) {
+    let m = mant + 0x1000
+    if (m >= 0x800000) { m = 0; e++ }
+    if (e >= 31) return sign | 0x7c00
+    return sign | ((e & 0x1f) << 10) | ((m >>> 13) & 0x3ff)
+  }
+  if (e > -10) {
+    const full = (mant | 0x800000) >>> 0
+    const shift = 14 - e
+    const m = (full + (1 << (shift - 1))) >>> shift
+    return sign | m
+  }
+  return sign
+}
+
+/** Decodes one element at one frame from any compressed bone-value decoder. */
+function decodeElement(decoder: DecoderName, data: Buffer, thing: number, count: number, frame: number): number[] | null {
+  const f = Math.fround
+  const float = (at: number) => (at + 4 <= data.length ? data.readFloatLE(at) : NaN)
+  const vector = (at: number) => (at + 12 <= data.length ? [f(data.readFloatLE(at)), f(data.readFloatLE(at + 4)), f(data.readFloatLE(at + 8))] : null)
+  const halves = (at: number) => (at + 6 <= data.length ? [half(data.readUInt16LE(at)), half(data.readUInt16LE(at + 2)), half(data.readUInt16LE(at + 4))] : null)
+  const place = frame * count + thing
+  switch (decoder) {
+    case 'CCompressedStaticFloat': { const v = float(thing * 4); return Number.isFinite(v) ? [v] : null }
+    case 'CCompressedFullFloat': { const v = float(place * 4); return Number.isFinite(v) ? [v] : null }
+    case 'CCompressedStaticVector3': return halves(thing * 6)
+    case 'CCompressedStaticFullVector3': return vector(thing * 12)
+    case 'CCompressedAnimVector3': return halves(place * 6)
+    case 'CCompressedDeltaVector3': {
+      const base = vector(thing * 12)
+      const step = halves(count * 12 + place * 6)
+      return base && step ? [f(base[0] + step[0]), f(base[1] + step[1]), f(base[2] + step[2])] : null
+    }
+    case 'CCompressedFullVector3': return vector(place * 12)
+    case 'CCompressedStaticQuaternion': return thing * 6 + 6 <= data.length ? packedTurn(data, thing * 6) : null
+    case 'CCompressedAnimQuaternion': return place * 6 + 6 <= data.length ? packedTurn(data, place * 6) : null
+    case 'CCompressedFullQuaternion': {
+      const at = place * 16
+      return at + 16 <= data.length ? [f(data.readFloatLE(at)), f(data.readFloatLE(at + 4)), f(data.readFloatLE(at + 8)), f(data.readFloatLE(at + 12))] : null
+    }
+  }
+}
 
 function frameBytesDiffer(decoder: DecoderName, data: Buffer, thing: number, count: number, frames: number): boolean {
   if (frames < 2) return false
@@ -862,39 +901,26 @@ function frameBytesDiffer(decoder: DecoderName, data: Buffer, thing: number, cou
 
 /** Whether a wearable actually moves a bone the host lacks, in a clip the host can play. */
 function donorTracksAnimate(
-  donorAnimKv: Kv3Block,
-  hostSegData: { decoderNames: string[]; segments: Obj[] },
-  donorSegData: { decoderNames: string[]; segments: Obj[] },
-  hostClips: ClipInfo[],
-  donorClips: ClipInfo[],
+  donorSet: AnimationSet,
+  hostSet: AnimationSet,
   donorTargets: Map<number, { kind: BoneKind; bone: string }>,
   uniqueBones: Set<string>
 ): boolean {
-  for (const donorClip of donorClips) {
-    let hosts = hostClips.filter((c) => c.key === donorClip.key)
-    if (hosts.length === 0) {
-      const acts = new Set(donorClip.activities.filter((a) => a.startsWith('ACT_')))
-      if (acts.size === 0) continue
-      hosts = hostClips.filter((c) => c.frames === donorClip.frames && c.activities.some((a) => acts.has(a)))
-    }
-    for (const hostClip of hosts) {
-      if (hostClip.frames !== donorClip.frames) continue
-      for (const hostBlock of hostClip.blocks) {
-        const donorBlock = donorClip.blocks.find((b) => b.first === hostBlock.first && b.last === hostBlock.last)
-        if (!donorBlock) continue
-        const frames = hostBlock.last - hostBlock.first + 1
-        if (frames < 2) continue
-        for (const segIndex of donorBlock.segments) {
-          const node = donorSegData.segments[segIndex]
-          if (!node) continue
-          const raw = segmentAt(donorAnimKv, donorSegData.decoderNames, node)
-          if (!raw) continue
-          if (raw.data.length !== expectedDataLength(raw.decoder, raw.count, frames)) continue
-          for (let thing = 0; thing < raw.count; thing++) {
-            const target = donorTargets.get(raw.ids[thing])
-            if (!target || !uniqueBones.has(target.bone.toLowerCase())) continue
-            if (frameBytesDiffer(raw.decoder, raw.data, thing, raw.count, frames)) return true
-          }
+  for (const donorClip of donorSet.clips) {
+    if (hostClipsForDonor(donorClip, hostSet).length === 0) continue
+    for (const block of donorClip.blocks) {
+      const frames = block.last - block.first + 1
+      if (frames < 2) continue
+      for (const segIndex of block.segments) {
+        const node = donorSet.segments[segIndex]
+        if (!node) continue
+        const raw = segmentAt(donorSet.kv, donorSet.decoderNames, node)
+        if (!raw) continue
+        if (raw.data.length !== expectedDataLength(raw.decoder, raw.count, frames)) continue
+        for (let thing = 0; thing < raw.count; thing++) {
+          const target = donorTargets.get(raw.ids[thing])
+          if (!target || !uniqueBones.has(target.bone.toLowerCase())) continue
+          if (frameBytesDiffer(raw.decoder, raw.data, thing, raw.count, frames)) return true
         }
       }
     }
@@ -902,10 +928,253 @@ function donorTracksAnimate(
   return false
 }
 
+interface ElementLocator {
+  decoder: DecoderName
+  data: Buffer
+  count: number
+  thing: number
+}
+
+interface ClipTracker {
+  kind: BoneKind
+  bone: string
+  hostElementId: number
+  hostMask: number
+  blocks: Array<{ first: number; last: number; locator: ElementLocator }>
+}
+
+function collectClipTrackers(
+  donorSet: AnimationSet,
+  donorClip: ClipInfo,
+  donorTargets: Map<number, { kind: BoneKind; bone: string }>,
+  addedByBone: Map<string, AddedBone>
+): Record<BoneKind, ClipTracker[]> {
+  const maps: Record<BoneKind, Map<string, ClipTracker>> = { position: new Map(), rotation: new Map(), scale: new Map() }
+  for (const block of donorClip.blocks) {
+    const frames = block.last - block.first + 1
+    if (frames <= 0) continue
+    for (const segIndex of block.segments) {
+      const node = donorSet.segments[segIndex]
+      if (!node) continue
+      const raw = segmentAt(donorSet.kv, donorSet.decoderNames, node)
+      if (!raw) continue
+      if (raw.data.length !== expectedDataLength(raw.decoder, raw.count, frames)) continue
+      for (let thing = 0; thing < raw.count; thing++) {
+        const target = donorTargets.get(raw.ids[thing])
+        if (!target) continue
+        const bone = target.bone.toLowerCase()
+        const added = addedByBone.get(bone)
+        if (!added) continue
+        const hostEntry = added.elements[target.kind]
+        if (!hostEntry) continue
+        const map = maps[target.kind]
+        let tracker = map.get(bone)
+        if (!tracker) {
+          tracker = { kind: target.kind, bone, hostElementId: hostEntry.id, hostMask: hostEntry.mask, blocks: [] }
+          map.set(bone, tracker)
+        }
+        const existing = tracker.blocks.find((b) => b.first === block.first && b.last === block.last)
+        const entry = { first: block.first, last: block.last, locator: { decoder: raw.decoder, data: raw.data, count: raw.count, thing } }
+        if (existing) existing.locator = entry.locator
+        else tracker.blocks.push(entry)
+      }
+    }
+  }
+  return {
+    position: [...maps.position.values()],
+    rotation: [...maps.rotation.values()],
+    scale: [...maps.scale.values()]
+  }
+}
+
+function sampleLocator(tracker: ClipTracker, frame: number): number[] | null {
+  const block = tracker.blocks.find((b) => frame >= b.first && frame <= b.last) || tracker.blocks[tracker.blocks.length - 1]
+  if (!block) return null
+  const localFrame = Math.max(0, Math.min(Math.max(0, block.last - block.first), frame - block.first))
+  return decodeElement(block.locator.decoder, block.locator.data, block.locator.thing, block.locator.count, localFrame)
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t
+}
+
+function mixValue(a: number[], b: number[], t: number, quaternion: boolean): number[] {
+  if (t <= 0) return a
+  if (t >= 1) return b
+  if (quaternion) {
+    let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
+    const sign = dot < 0 ? -1 : 1
+    const mixed = a.map((v, i) => v * (1 - t) + b[i] * sign * t)
+    const len = Math.hypot(mixed[0], mixed[1], mixed[2], mixed[3]) || 1
+    return mixed.map((v) => v / len)
+  }
+  return a.map((v, i) => lerp(v, b[i], t))
+}
+
+const LOOPING_ACTIVITIES = new Set([
+  'ACT_DOTA_IDLE', 'ACT_DOTA_IDLE_RARE', 'ACT_DOTA_RUN', 'ACT_DOTA_LOADOUT',
+  'ACT_DOTA_LOADOUT_RARE', 'ACT_DOTA_FLAIL', 'ACT_DOTA_DISABLED', 'ACT_DOTA_CAPTURE'
+])
+
+interface HostBlockContext {
+  hostBlock: ClipBlock
+  frames: number
+}
+
 /**
- * `host` with the extra bones and matching animation tracks of each wearable model in `donors`.
- * Donors without unique bones or matching clips leave the host as it is.
+ * Resamples one donor clip's unique-bone tracks into fresh full-precision segments on every host
+ * frame block of `hostClip`. Handles equal-length clips frame-for-frame and loops shorter item
+ * clips at their own speed when the hero's clip is longer.
  */
+function overlayClipResampled(
+  hostSet: AnimationSet,
+  hostClip: ClipInfo,
+  donorSet: AnimationSet,
+  donorClip: ClipInfo,
+  donorTargets: Map<number, { kind: BoneKind; bone: string }>,
+  addedByBone: Map<string, AddedBone>,
+  hostDecoderNames: string[],
+  nextUnique: { value: number }
+): boolean {
+  const trackers = collectClipTrackers(donorSet, donorClip, donorTargets, addedByBone)
+  const kindOrder: BoneKind[] = ['position', 'rotation', 'scale']
+  const targetDecoder: Record<BoneKind, DecoderName> = {
+    position: 'CCompressedAnimVector3',
+    rotation: 'CCompressedAnimQuaternion',
+    scale: 'CCompressedFullFloat'
+  }
+  const targetFormat: Record<BoneKind, number> = { position: 3, rotation: 4, scale: 1 }
+  const unitSize: Record<BoneKind, number> = { position: 6, rotation: 6, scale: 4 }
+  const hostDecoderIndex: Record<BoneKind, number> = { position: -1, rotation: -1, scale: -1 }
+  for (const kind of kindOrder) {
+    hostDecoderIndex[kind] = hostDecoderNames.findIndex((n) => n === targetDecoder[kind])
+  }
+  const hostFps = hostClip.fps || 30
+  const donorFps = donorClip.fps || 30
+  const donorLast = Math.max(0, donorClip.frames - 1)
+  const sameLength = donorClip.frames === hostClip.frames
+  const looping = donorClip.activities.some((a) => LOOPING_ACTIVITIES.has(a)) || donorClip.looping
+  let changed = false
+
+  for (const kind of kindOrder) {
+    const all = trackers[kind]
+    if (all.length === 0 || hostDecoderIndex[kind] < 0) continue
+    const size = unitSize[kind]
+    const decoderIndex = hostDecoderIndex[kind]
+    const localChannel = kind === 'position' ? 0 : kind === 'rotation' ? 1 : 2
+    for (const hostBlock of hostClip.blocks) {
+      const frames = hostBlock.last - hostBlock.first + 1
+      if (frames <= 0) continue
+      // A segment's byte length is stored in a uint16; split wide, long clips into several
+      // independent segments of the same channel instead of overflowing the header.
+      const maxElements = Math.max(1, Math.floor((65535 - 8) / (frames * size + 2)))
+      for (let start = 0; start < all.length; start += maxElements) {
+        const list = all.slice(start, start + maxElements)
+        const data = Buffer.alloc(frames * list.length * size)
+        for (let localFrame = 0; localFrame < frames; localFrame++) {
+          const globalFrame = Math.min(Math.max(hostBlock.first + localFrame, 0), Math.max(0, hostClip.frames - 1))
+          let at: number
+          if (sameLength) at = Math.min(globalFrame, donorLast)
+          else {
+            at = (globalFrame / hostFps) * donorFps
+            // Item clips authored at their own rate (a short idle loop) loop while the longer
+            // hero clip plays; attacks and death clips play once and hold their end.
+            if (looping && donorClip.frames < hostClip.frames && donorLast > 0) {
+              at = ((at % donorLast) + donorLast) % donorLast
+            }
+            at = Math.max(0, Math.min(at, donorLast))
+          }
+          const base = Math.floor(at)
+          const part = at - base
+          const next = Math.min(base + 1, donorLast)
+          for (let thing = 0; thing < list.length; thing++) {
+            const tracker = list[thing]
+            const a = sampleLocator(tracker, base)
+            const b = part > 0.0001 ? sampleLocator(tracker, next) : a
+            if (!a || !b) continue
+            const v = mixValue(a, b, part, kind === 'rotation')
+            const offset = (localFrame * list.length + thing) * size
+            if (kind === 'scale') {
+              data.writeFloatLE(v[0] ?? 1, offset)
+            } else if (kind === 'position') {
+              data.writeUInt16LE(halfFromFloat(v[0]), offset)
+              data.writeUInt16LE(halfFromFloat(v[1]), offset + 2)
+              data.writeUInt16LE(halfFromFloat(v[2]), offset + 4)
+            } else {
+              packQuat(v).copy(data, offset)
+            }
+          }
+        }
+        const container = Buffer.alloc(8 + list.length * 2 + data.length)
+        container.writeUInt16LE(decoderIndex, 0)
+        container.writeUInt16LE(targetFormat[kind], 2)
+        container.writeUInt16LE(list.length, 4)
+        container.writeUInt16LE(container.length, 6)
+        let mask = 0
+        for (let i = 0; i < list.length; i++) {
+          container.writeUInt16LE(list[i].hostElementId, 8 + i * 2)
+          mask = (mask | (list[i].hostMask >>> 0)) >>> 0
+        }
+        data.copy(container, 8 + list.length * 2)
+
+        const template = donorSet.segments[donorClip.blocks[0]?.segments[0] ?? 0]
+        const newSegment: Obj = template
+          ? detached(donorSet.kv, template) as Obj
+          : { kind: 'object', members: new Map<string, Kv3Node>() }
+        const uniqueIndex = ++nextUnique.value
+        const setMember = (key: string, value: number) => {
+          const old = newSegment.members.get(key)
+          newSegment.members.set(key, numberLike(old?.kind === 'number' ? old : undefined, value))
+        }
+        setMember('m_nUniqueFrameIndex', uniqueIndex)
+        setMember('m_nLocalElementMasks', mask)
+        setMember('m_nLocalChannel', localChannel)
+        const oldContainer = newSegment.members.get('m_container')
+        newSegment.members.set('m_container', {
+          kind: 'blob',
+          data: container,
+          ...(oldContainer?.flag !== undefined ? { flag: oldContainer.flag } : {})
+        })
+        const hostSegments = get(hostSet.kv.root, 'm_segmentArray') as Arr
+        hostSegments.items.push(newSegment)
+        const newIndex = hostSegments.items.length - 1
+        const indexArray = get(hostBlock.node, 'm_segmentIndexArray') as Arr
+        const like = indexArray.items[indexArray.items.length - 1]
+        indexArray.items.push(numberLike(like?.kind === 'number' ? like : undefined, newIndex))
+        changed = true
+      }
+    }
+  }
+  return changed
+}
+
+/**
+ * Whether `donor` moves a bone `host` lacks in a clip `host` can play; used by the planner to add
+ * only wearables with real extra-bone motion to the hero body.
+ */
+export function hasAnimatedWearableTracks(host: Buffer, donor: Buffer): boolean {
+  try {
+    if (!resourceBlocks(host).some((b) => b.name === 'AGRP')) return false
+    if (!resourceBlocks(donor).some((b) => b.name === 'AGRP')) return false
+    const hostAgr = readKv3(resourceBlock(host, 'AGRP').data)
+    const donorAgr = readKv3(resourceBlock(donor, 'AGRP').data)
+    const hostKey = get(hostAgr.root, 'm_decodeKey')
+    const donorKey = get(donorAgr.root, 'm_decodeKey')
+    const hostNames = new Set(
+      list(get(hostKey, 'm_boneArray')).map((b) => text(get(b, 'm_name')).toLowerCase()).filter(Boolean)
+    )
+    const donorNames = list(get(donorKey, 'm_boneArray')).map((b) => text(get(b, 'm_name')).toLowerCase()).filter(Boolean)
+    const uniqueBones = new Set(donorNames.filter((n) => n && !hostNames.has(n)))
+    if (uniqueBones.size === 0) return false
+    const hostSet = readAnimationSet(host)
+    const donorSet = readAnimationSet(donor, true)
+    if (!hostSet || !donorSet || hostSet.clips.length === 0 || donorSet.clips.length === 0) return false
+    return donorTracksAnimate(donorSet, hostSet, boneChannels(donorAgr).entries, uniqueBones)
+  } catch {
+    return false
+  }
+}
+
 export function withWearableAnimations(host: Buffer, donors: Buffer[]): Buffer {
   if (donors.length === 0) return host
   try {
@@ -922,13 +1191,9 @@ export function withWearableAnimations(host: Buffer, donors: Buffer[]): Buffer {
         const agrKv = readKv3(resourceBlock(out, 'AGRP').data)
         const donorDataKv = readKv3(resourceBlock(donor, 'DATA').data)
         const donorAgrKv = readKv3(resourceBlock(donor, 'AGRP').data)
-        const hostAnimKv = readKv3(resourceBlock(out, 'ANIM').data)
-        const donorAnimKv = readKv3(resourceBlock(donor, 'ANIM').data)
-        const hostSegData = readSegments(hostAnimKv)
-        const donorSegData = readSegments(donorAnimKv)
-        const hostClips = readClips(hostAnimKv)
-        const donorClips = readClips(donorAnimKv)
-        if (hostClips.length === 0 || donorClips.length === 0) continue
+        const hostSet = readAnimationSet(out)
+        const donorSet = readAnimationSet(donor, true)
+        if (!hostSet || !donorSet || hostSet.clips.length === 0 || donorSet.clips.length === 0) continue
 
         const hostKey = get(agrKv.root, 'm_decodeKey')
         const donorKey = get(donorAgrKv.root, 'm_decodeKey')
@@ -944,85 +1209,49 @@ export function withWearableAnimations(host: Buffer, donors: Buffer[]): Buffer {
         if (uniqueBones.size === 0) continue
 
         const donorBoneChannels = boneChannels(donorAgrKv)
-        if (!donorTracksAnimate(donorAnimKv, hostSegData, donorSegData, hostClips, donorClips, donorBoneChannels.entries, uniqueBones)) continue
-
-        // Compare shared local tracks before the unique bones join the host maps.
-        const hostBoneChannels = boneChannels(agrKv)
-        const shared = comparableShared(donorBones, donorNames, hostBones, hostNames, donorAgrKv, agrKv, donorBoneChannels, hostBoneChannels)
+        if (!donorTracksAnimate(donorSet, hostSet, donorBoneChannels.entries, uniqueBones)) continue
 
         const added = addDonorSkeleton(out, dataKv, agrKv, donor, donorDataKv, donorAgrKv)
         if (added.length === 0) continue
         const addedByBone = new Map<string, AddedBone>()
         for (const bone of added) addedByBone.set(bone.name.toLowerCase(), bone)
-        const donorTargets = donorBoneChannels
-        const hostDecoderNames = [...hostSegData.decoderNames]
-        const maxUniqueNode = get(hostAnimKv.root, 'm_nMaxUniqueFrameIndex')
-        const nextUnique = { value: Math.max(num(hostAnimKv, maxUniqueNode), ...hostSegData.segments.map((s) => num(hostAnimKv, get(s, 'm_nUniqueFrameIndex')))) }
 
-        const usedHost = new Set<ClipInfo>()
-        for (const donorClip of donorClips) {
-          const targets: ClipInfo[] = []
-          const exact = hostClips.filter((c) => c.key === donorClip.key)
-          if (exact.length > 0) targets.push(...exact)
-          else {
-            const donorActs = new Set(donorClip.activities.filter((a) => a.startsWith('ACT_')))
-            let candidates = hostClips.filter((c) => c.frames === donorClip.frames && c.activities.some((a) => donorActs.has(a)))
-            if (candidates.length > 1) {
-              let best: { clip: ClipInfo; error: number } | null = null
-              for (const c of candidates) {
-                const err = trackError(donorAnimKv, donorClip, donorSegData.segments, donorSegData.decoderNames, hostAnimKv, c, hostSegData.segments, hostSegData.decoderNames, shared)
-                if (err !== null && (!best || err < best.error - 1e-6)) best = { clip: c, error: err }
-              }
-              if (best && best.error < 0.02) candidates = [best.clip]
-              else {
-                const sameActs = candidates.filter((c) => c.activities.length === donorClip.activities.length && c.activities.every((a) => donorClip.activities.includes(a)))
-                const pool = sameActs.length > 0 ? sameActs : candidates
-                // Prefer the plain idle over aggressive/copy variants when tracks cannot separate them.
-                pool.sort((a, b) => {
-                  const bad = (c: ClipInfo) => (/copy|aggressive|portrait|rare/i.test(c.name) ? 1 : 0)
-                  return bad(a) - bad(b) || a.name.length - b.name.length
-                })
-                candidates = [pool[0]]
-              }
-            }
-            if (candidates.length === 1) targets.push(candidates[0])
-          }
-          // A copied clip (`..._copy_for_rarity`) runs the same shared tracks as its source: find it
-          // so the extra bones move there too.
-          const known = new Set(targets)
-          for (const c of hostClips) {
-            if (known.has(c) || usedHost.has(c) || c.frames !== donorClip.frames) continue
-            for (const target of targets) {
-              // Only true copy variants (`run_anim_copy_for_rarity`) share one motion; other clips
-              // with the same torso keys (portrait, loadout, wolfhound idle) are their own poses.
-              if (!c.key.startsWith(`${target.key}_`)) continue
-              const err = trackError(donorAnimKv, donorClip, donorSegData.segments, donorSegData.decoderNames, hostAnimKv, c, hostSegData.segments, hostSegData.decoderNames, shared)
-              if (err === null || err > 1e-6) continue
-              const sharedHost: ComparableShared[] = shared.map((s) => ({ ...s, donorElement: s.hostElement }))
-              const same = trackError(hostAnimKv, target, hostSegData.segments, hostSegData.decoderNames, hostAnimKv, c, hostSegData.segments, hostSegData.decoderNames, sharedHost)
-              if (same !== null && same <= 1e-6) { targets.push(c); known.add(c); break }
-            }
-          }
+        // The resampler writes full-precision decoders; every hero model has them, append one from
+        // the item if a stripped-down model ever lacks it.
+        const hostDecoderNames = [...hostSet.decoderNames]
+        for (const needed of ['CCompressedAnimVector3', 'CCompressedAnimQuaternion', 'CCompressedFullFloat']) {
+          if (hostDecoderNames.includes(needed)) continue
+          const donorDecoder = list(get(donorSet.kv.root, 'm_decoderArray')).find((d) => text(get(d, 'm_szName')) === needed)
+          const target = get(hostSet.kv.root, 'm_decoderArray')
+          if (!donorDecoder || target?.kind !== 'array') continue
+          target.items.push(detached(donorSet.kv, donorDecoder))
+          hostDecoderNames.push(needed)
+        }
 
+        const maxUniqueNode = get(hostSet.kv.root, 'm_nMaxUniqueFrameIndex')
+        const nextUnique = {
+          value: Math.max(
+            num(hostSet.kv, maxUniqueNode),
+            ...hostSet.segments.map((segment) => num(hostSet.kv, get(segment, 'm_nUniqueFrameIndex')))
+          )
+        }
+        for (const donorClip of donorSet.clips) {
+          const targets = hostClipsForDonor(donorClip, hostSet)
           for (const hostClip of targets) {
-            usedHost.add(hostClip)
-            const changed = overlayClip(hostAnimKv, { decoderNames: hostDecoderNames, segments: hostSegData.segments }, donorAnimKv, donorSegData, donorClip, hostClip, donorTargets.entries, addedByBone, hostDecoderNames, nextUnique)
-            if (changed) {
-              const decoderArray = get(hostAnimKv.root, 'm_decoderArray') as Arr | undefined
-              if (decoderArray) hostSegData.decoderNames = decoderArray.items.map((d) => text(get(d, 'm_szName')))
-            }
+            overlayClipResampled(hostSet, hostClip, donorSet, donorClip, donorBoneChannels.entries, addedByBone, hostDecoderNames, nextUnique)
           }
         }
 
-        const maxNode = get(hostAnimKv.root, 'm_nMaxUniqueFrameIndex')
+        const maxNode = get(hostSet.kv.root, 'm_nMaxUniqueFrameIndex')
         if (maxNode?.kind === 'number') {
-          if (!setNumber(hostAnimKv, maxNode, nextUnique.value)) {
-            (hostAnimKv.root as Obj).members.set('m_nMaxUniqueFrameIndex', numberLike(maxNode, nextUnique.value))
+          if (!setNumber(hostSet.kv, maxNode, nextUnique.value)) {
+            (hostSet.kv.root as Obj).members.set('m_nMaxUniqueFrameIndex', numberLike(maxNode, nextUnique.value))
           }
         }
-        out = resourceBlock(out, 'ANIM').replace(writeKv3(hostAnimKv))
+        out = resourceBlock(out, 'ANIM').replace(writeKv3(hostSet.kv))
         out = resourceBlock(out, 'AGRP').replace(writeKv3(agrKv))
         out = resourceBlock(out, 'DATA').replace(writeKv3(dataKv))
+        for (const bone of added) hostBoneSet.add(bone.name.toLowerCase())
       } catch {
         // A donor this cannot read leaves the host as it was before that donor.
       }

@@ -1,6 +1,8 @@
 import { CATEGORY_BY_ID } from '../../shared/categories'
 import type { CategoryId, PackConfig, SupportLevel } from '../../shared/types'
 import { baseSlotKey, compiledPathFor, evaluateCategoryItemSupport, evaluateHeroItemSupport, type SupportOperation } from '../catalog/build'
+import { hasAnimatedWearableTracks } from '../game/model-wearable-animation'
+import { dragsCloth } from '../game/model-cloth'
 import type { BodygroupRule, CatalogData } from '../catalog/types'
 import type { VpkArchive } from '../game/vpk'
 import type { SoundSwap, VoiceCue } from '../game/item-sounds'
@@ -312,20 +314,37 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
       const installedWearableSources = new Set<string>()
       for (const op of baseOperations) {
         if (op.kind !== 'model' || op.hideModel) continue
-        if (op.target !== heroBodyTarget && op.source !== op.target && op.source !== invisible) installedWearableSources.add(op.source)
+        if (op.target !== heroBodyTarget && op.source !== op.target && op.source !== invisible && wearablePaths.has(op.target)) {
+          installedWearableSources.add(op.source)
+        }
         for (const merged of op.mergeModels || []) {
           if (merged !== invisible) installedWearableSources.add(merged)
         }
       }
       const animationDonors: string[] = []
+      const bodyBeforeOverlay = baseOperations.find((op) => op.kind === 'model' && op.target === heroBodyTarget)
+      const animationHostSource = bodyBeforeOverlay?.source || heroBodyTarget
+      const hostModelBytes = archive.has(animationHostSource) ? archive.read(animationHostSource) : null
+      const animationCheck = new Map<string, boolean>()
       for (const selection of config.selections) {
         const apply = data.items[selection.itemId]?.apply
-        if (!apply || !apply.activities?.length) continue
-        const models = [...(apply.model ? [apply.model] : []), ...(apply.additionalModels || [])]
+        if (!apply) continue
+        const models = [
+          ...(apply.model ? [apply.model] : []),
+          ...(apply.additionalModels || []),
+          ...(apply.pathSwaps || []).map((swap) => swap.to)
+        ]
         for (const rawModel of models) {
           const path = compiledPathFor(rawModel)
-          if (!path || path === heroBodyTarget || !archive.has(path)) continue
+          if (!path || path === heroBodyTarget || path === animationHostSource || !archive.has(path)) continue
           if (!installedWearableSources.has(path) || animationDonors.includes(path)) continue
+          if (hostModelBytes) {
+            if (!animationCheck.has(path)) {
+              const donorBytes = archive.read(path)
+              animationCheck.set(path, Boolean(donorBytes && hasAnimatedWearableTracks(hostModelBytes, donorBytes)))
+            }
+            if (!animationCheck.get(path)) continue
+          }
           animationDonors.push(path)
         }
       }
@@ -337,6 +356,21 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         }
         if (bodyOp) {
           bodyOp.overlayAnimations = [...new Set([...(bodyOp.overlayAnimations || []), ...animationDonors])]
+        }
+      }
+
+      // On a hero whose own cloth simulation drags wearables behind him (Centaur: local force 1.5),
+      // a copied wearable's cloth must be disabled or its cape/tail trails on the ground. A hero
+      // model's own cloth is kept; only models copied under his stock wearable paths lose theirs.
+      const clothBodySource = baseOperations.find((op) => op.kind === 'model' && op.target === heroBodyTarget)?.source || heroBodyTarget
+      const clothBodyBytes = archive.has(clothBodySource) ? archive.read(clothBodySource) : null
+      if (clothBodyBytes && dragsCloth(clothBodyBytes)) {
+        const heroFolder = heroBodyTarget.slice(0, heroBodyTarget.lastIndexOf('/') + 1)
+        for (const op of baseOperations) {
+          if (op.kind !== 'model' || op.target === op.source || op.target === heroBodyTarget || op.hideModel) continue
+          if (!op.target.startsWith(heroFolder)) continue
+          if (invisible && op.source === invisible) continue
+          op.stripCloth = true
         }
       }
 

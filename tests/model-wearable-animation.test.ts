@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import { VpkArchive } from '../src/main/game/vpk'
-import { withWearableAnimations } from '../src/main/game/model-wearable-animation'
+import { withWearableAnimations, hasAnimatedWearableTracks } from '../src/main/game/model-wearable-animation'
 import { bakeIdlePose } from '../src/main/game/model-idle-pose'
 import { modelBoneNames } from '../src/main/game/model-attachments'
 import { readKv3, numberOf, type Kv3Block, type Kv3Node } from '../src/main/game/kv3'
@@ -139,6 +139,29 @@ describe.skipIf(!fs.existsSync(STOCK))('анимация надетых пред
     for (const bone of ['rocket_base_JNT', 'cape_R_06_JNT']) {
       expectSameQuat(clipQuat(merged, '@SCIFI_sniper_run_anim_copy_for_rarity', bone, 40), clipQuat(back, backRun, bone, 40), `${bone} rarity copy`)
     }
+  }, 60000)
+
+  it('Earthshaker Deep Magma Totem: клип предмета длиннее idle героя, кадры совпадают по времени', () => {
+    const hero = read('models/heroes/earthshaker/earthshaker.vmdl_c')
+    const item = read('models/items/earthshaker/deep_magma/deep_magma_totem.vmdl_c')
+    expect(hasAnimatedWearableTracks(hero, item)).toBe(true)
+    const merged = withWearableAnimations(hero, [item])
+    expect(merged).not.toBe(hero)
+    expect(dataBoneNames(merged).map((n) => n.toLowerCase())).toEqual(expect.arrayContaining(['jaw_0_l', 'tongue_0_l']))
+    // Hero idle has 45 frames, the totem's own idle 294; frames 0..44 play in sync.
+    for (const frame of [0, 10, 20, 30, 44]) {
+      expectSameQuat(clipQuat(merged, 'idle_anim', 'jaw_0_l', frame), clipQuat(item, 'totem_idle', 'jaw_0_l', frame), `jaw frame ${frame}`)
+    }
+  }, 60000)
+
+  it('Dawnbreaker Astral Herald Weapon: модель с >65535 массивами KV3 собирается и получает анимацию орба', () => {
+    const hero = read('models/heroes/dawnbreaker/dawnbreaker.vmdl_c')
+    const item = read('models/items/dawnbreaker/dawnbreaker_astral_angel_weapon/dawnbreaker_astral_angel_weapon.vmdl_c')
+    expect(hasAnimatedWearableTracks(hero, item)).toBe(true)
+    const merged = withWearableAnimations(hero, [item])
+    expect(merged).not.toBe(hero)
+    expect(dataBoneNames(merged).map((n) => n.toLowerCase())).toContain('orb0')
+    expect(readKv3(resourceBlock(merged, 'ANIM').data).root.kind).toBe('object')
   }, 60000)
 
   it('статические предметы без собственных анимированных костей не меняют модель тела', () => {

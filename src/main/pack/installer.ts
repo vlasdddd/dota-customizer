@@ -886,9 +886,8 @@ export class PackInstaller {
             // the combined piece moves with the hero instead of resting on its idle pose.
             const donors: Buffer[] = []
             for (const source of entry.overlayAnimations) {
-              const actual = planned.get(source)?.source ?? source
               try {
-                const model = archive.read(actual)
+                const model = archive.read(source)
                 if (model) donors.push(model)
               } catch { /* missing optional donor: the rest of the body still builds */ }
             }

@@ -141,8 +141,8 @@ export function writeKv3(kv: Kv3Block): Buffer {
   head.writeInt32LE(1 + l4.length / 4, 32);
   head.writeInt32LE(l8.length / 8, 36);
   head.writeInt32LE(text.length + typeBytes.length, 40);
-  head.writeUInt16LE(objects, 44);
-  head.writeUInt16LE(arrays, 46);
+  head.writeUInt16LE(Math.min(0xffff, objects), 44);
+  head.writeUInt16LE(Math.min(0xffff, arrays), 46);
   head.writeInt32LE(raw.length, 48);
   head.writeInt32LE(packed.length, 52);
   head.writeInt32LE(blobs.length, 56);

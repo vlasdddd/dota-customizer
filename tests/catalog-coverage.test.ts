@@ -362,4 +362,31 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     expect(gunBody?.overlayAnimations).toEqual(['models/items/sniper/scifi_sniper_test_gun/scifi_sniper_test_gun.vmdl_c'])
     expect(gunBody?.stripActivities).toEqual(['gun'])
   })
+
+  it('Предметы без activity: собственные анимации уникальных костей переносятся в тело героя', () => {
+    const plan = planPack([heroConfig('venomancer', 'Venomancer', 'arms', '5533', "Aktok's Emissaries")], data, archive)
+    expect(plan.errors).toEqual([])
+    const body = plan.files.find((f) => f.target === 'models/heroes/venomancer/venomancer.vmdl_c')
+    expect(body?.overlayAnimations).toEqual(['models/items/venomancer/veno_2021_immortal_arms/veno_2021_immortal_arms.vmdl_c'])
+  })
+
+  it('Центавр (одежда тянет ткань): копии предметов под стоковыми путями получают stripCloth', () => {
+    const plan = planPack([heroConfig('centaur', 'Centaur', 'head', '8008', 'Infernal Chieftain')], data, archive)
+    expect(plan.errors).toEqual([])
+    const head = plan.files.find((f) => f.target === 'models/heroes/centaur/headitem.vmdl_c')
+    expect(head?.source).toBe('models/items/centaur/centaur_ti6_immortal/mesh/centaur_ti6_immortal_model.vmdl_c')
+    expect(head?.stripCloth).toBe(true)
+  })
+
+  it('Персона Anti-Mage: анимации оружия переносятся в модель персоны, а не в стоковое тело', () => {
+    const plan = planPack([setConfig('antimage', 'Anti-Mage', [
+      ['persona_selector', '13783', "The Disciple's Path"],
+      ['weapon_persona_1', '34609', 'Daemon Hunter - Weapon']
+    ])], data, archive)
+    expect(plan.errors).toEqual([])
+    const body = plan.files.find((f) => f.target === 'models/heroes/antimage/antimage.vmdl_c')
+    expect(body?.source).toBe('models/heroes/antimage_female/antimage_female.vmdl_c')
+    expect(body?.overlayAnimations).toEqual(['models/items/antimage_female/balisong_huntress/am_balisong_weapon.vmdl_c'])
+    expect(body?.stripActivities).toEqual(['monster_weapon'])
+  })
 })
