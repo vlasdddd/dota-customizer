@@ -235,7 +235,8 @@ describe.skipIf(!fs.existsSync(STOCK))('an item with its own skeleton made into 
       const merged = mergedModel(skin, prepared!)
       expect(merged).not.toBeNull()
       expect([...modelBoneNames(merged!)]).toEqual(before)
-      const mdats = resourceBlocks(merged!).filter((b) => b.name === 'MDAT')
+      const allBlocks = resourceBlocks(merged!)
+      const mdats = allBlocks.filter((b) => b.name === 'MDAT')
       expect(mdats).toHaveLength(3)
       const last = mdats[2]
       const kv = readKv3(merged!.subarray(last.at, last.at + last.size))
@@ -243,6 +244,35 @@ describe.skipIf(!fs.existsSync(STOCK))('an item with its own skeleton made into 
       expect(orbBones).toHaveLength(1)
       expect(text(get(orbBones[0], 'm_boneName'))).toBe(before[0])
       expect(references(merged!)).toEqual(expect.arrayContaining(['materials/models/heroes/io/io_color.vmat']))
+      const ctrl = readKv3(resourceBlock(merged!, 'CTRL').data)
+      const rows = list(get(ctrl.root, 'embedded_meshes'))
+      if (skinPath.endsWith('io_calavera.vmdl_c')) {
+        // Altar Ball is an older MDAT/MBUF model: the added orb has to be an older-layout row
+        // and MBUF block too, or the game's older loader drops the whole model.
+        expect(allBlocks.map((b) => b.name)).not.toContain('MVTX')
+        expect(allBlocks.map((b) => b.name)).not.toContain('MIDX')
+        expect(rows.every((r) => get(r, 'mesh_index')?.kind === 'number' && get(r, 'vbib_block')?.kind === 'number')).toBe(true)
+        const mbufBlock = allBlocks.filter((b) => b.name === 'MBUF').at(-1)!
+        const mbuf = merged!.subarray(mbufBlock.at, mbufBlock.at + mbufBlock.size)
+        expect(mbuf.readUInt32LE(0)).toBe(16)
+        expect(mbuf.readUInt32LE(4)).toBe(1)
+        expect(mbuf.readUInt32LE(12)).toBe(1)
+        // The stock 502-vertex / 1320-index orb: fields, counts and buffer lengths fit the block.
+        expect(mbuf.readUInt32LE(16)).toBe(502)
+        expect(mbuf.readUInt32LE(16 + 12)).toBe(4)
+        const ibAt = 8 + mbuf.readUInt32LE(8)
+        expect(mbuf.readUInt32LE(ibAt)).toBe(1320)
+        expect(mbuf.readUInt32LE(ibAt + 4)).toBe(2)
+        const vbRawAt = 16 + 16 + mbuf.readUInt32LE(16 + 16)
+        const vbRawLen = mbuf.readUInt32LE(16 + 20)
+        const ibRawAt = ibAt + 16 + mbuf.readUInt32LE(ibAt + 16)
+        const ibRawLen = mbuf.readUInt32LE(ibAt + 20)
+        expect(vbRawAt + vbRawLen).toBe(ibRawAt)
+        expect(ibRawAt + ibRawLen).toBe(mbuf.length)
+      } else {
+        expect(rows.every((r) => get(r, 'm_nMeshIndex')?.kind === 'number')).toBe(true)
+        expect(allBlocks.map((b) => b.name)).toEqual(expect.arrayContaining(['MVTX', 'MIDX']))
+      }
     }
   }, 60000)
 
