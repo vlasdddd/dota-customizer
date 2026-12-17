@@ -40,6 +40,8 @@ export interface PlannedFile {
   renumberSequences?: boolean
   /** вписать idle-позу первого кадра в rest-скелет уникальных костей модели предмета */
   bakeIdlePose?: boolean
+  /** Модели-предметы, чьи анимации уникальных костей переносятся в модель тела (ANIM/AGRP/скелет) */
+  overlayAnimations?: string[]
 }
 
 /** Применяет правила bodygroup_visibility к операциям, записывающим нужную модель. */
@@ -302,6 +304,42 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         }
       }
 
+
+      // Animated wearables (Sniper's Ardalan pack and rifle, Full-Bore cloak, ...) carry clips for
+      // the extra bones they add. Under a stock wearable path their own clips do not play, so their
+      // bones and matching tracks are copied into the hero body model at install time. Only models
+      // this config actually installs are donors; the installer skips those whose bones never move.
+      const installedWearableSources = new Set<string>()
+      for (const op of baseOperations) {
+        if (op.kind !== 'model' || op.hideModel) continue
+        if (op.target !== heroBodyTarget && op.source !== op.target && op.source !== invisible) installedWearableSources.add(op.source)
+        for (const merged of op.mergeModels || []) {
+          if (merged !== invisible) installedWearableSources.add(merged)
+        }
+      }
+      const animationDonors: string[] = []
+      for (const selection of config.selections) {
+        const apply = data.items[selection.itemId]?.apply
+        if (!apply || !apply.activities?.length) continue
+        const models = [...(apply.model ? [apply.model] : []), ...(apply.additionalModels || [])]
+        for (const rawModel of models) {
+          const path = compiledPathFor(rawModel)
+          if (!path || path === heroBodyTarget || !archive.has(path)) continue
+          if (!installedWearableSources.has(path) || animationDonors.includes(path)) continue
+          animationDonors.push(path)
+        }
+      }
+      if (animationDonors.length > 0) {
+        let bodyOp = baseOperations.find((op) => op.kind === 'model' && op.target === heroBodyTarget)
+        if (!bodyOp && archive.has(heroBodyTarget)) {
+          bodyOp = { target: heroBodyTarget, source: heroBodyTarget, kind: 'model' }
+          baseOperations.push(bodyOp)
+        }
+        if (bodyOp) {
+          bodyOp.overlayAnimations = [...new Set([...(bodyOp.overlayAnimations || []), ...animationDonors])]
+        }
+      }
+
       // Модификаторы анимаций activity (arcana, ti6, apex, desolation и т. п.) включены в игре
       // надетым предметом, в том числе предметом-вещью (плащ, голова, руки). Снимаем их с клипов
       // модели тела героя, чтобы игра выбирала соответствующие анимации, даже если сам предмет
@@ -432,6 +470,9 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
       if (from.stripCloth) into.stripCloth = true
       if (from.renumberSequences) into.renumberSequences = true
       if (from.bakeIdlePose) into.bakeIdlePose = true
+      if (from.overlayAnimations?.length) {
+        into.overlayAnimations = [...new Set([...(into.overlayAnimations || []), ...from.overlayAnimations])]
+      }
     }
     const uniqueOperations = new Map<string, SupportOperation>()
     for (const op of operations) {
@@ -477,6 +518,9 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         if (op.renumberSequences) existing.renumberSequences = true
         if (op.bakeIdlePose) existing.bakeIdlePose = true
         else delete existing.bakeIdlePose
+        if (op.overlayAnimations?.length) {
+          existing.overlayAnimations = [...new Set([...(existing.overlayAnimations || []), ...op.overlayAnimations])]
+        }
       } else if (existingSelfCopy && opSelfCopy) {
         absorb(existing, op)
         if (op.skin && op.skin > 0 && !(existing.skin && existing.skin > 0)) existing.skin = op.skin
@@ -541,6 +585,9 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         if (op.stripCloth) existing.stripCloth = true
         if (op.renumberSequences) existing.renumberSequences = true
         if (op.bakeIdlePose) existing.bakeIdlePose = true
+        if (op.overlayAnimations?.length) {
+          existing.overlayAnimations = [...new Set([...(existing.overlayAnimations || []), ...op.overlayAnimations])]
+        }
         continue
       }
       const file: PlannedFile = {
@@ -557,7 +604,8 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         ...(op.hideModel ? { hideModel: true } : {}),
         ...(op.stripCloth ? { stripCloth: true } : {}),
         ...(op.renumberSequences ? { renumberSequences: true } : {}),
-        ...(op.bakeIdlePose ? { bakeIdlePose: true } : {})
+        ...(op.bakeIdlePose ? { bakeIdlePose: true } : {}),
+        ...(op.overlayAnimations?.length ? { overlayAnimations: [...op.overlayAnimations] } : {})
       }
       seen.set(op.target, file)
       files.push(file)

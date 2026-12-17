@@ -344,4 +344,22 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     expect(forge, JSON.stringify(plan.files.map((f) => f.target))).toBeDefined()
     expect(forge?.renumberSequences).toBe(true)
   })
+
+  it('Sniper Ardalan Interdictor: плащ и винтовка передают анимации своих костей в тело героя', () => {
+    const plan = planPack([heroConfig('sniper', 'Sniper', 'back', '14972', 'Pack of the Ardalan Interdictor')], data, archive)
+    expect(plan.errors).toEqual([])
+    expect(plan.plans[0].status).toBe('ready')
+    const body = plan.files.find((f) => f.target === 'models/heroes/sniper/sniper.vmdl_c')
+    expect(body?.overlayAnimations).toEqual(['models/items/sniper/scifi_sniper_test_back/scifi_sniper_test_back.vmdl_c'])
+    expect(body?.stripActivities).toEqual(['back'])
+    const back = plan.files.find((f) => f.target === 'models/heroes/sniper/cape.vmdl_c')
+    expect(back?.source).toBe('models/items/sniper/scifi_sniper_test_back/scifi_sniper_test_back.vmdl_c')
+    expect(back?.bakeIdlePose).toBe(true)
+
+    const gunPlan = planPack([heroConfig('sniper', 'Sniper', 'weapon', '14971', 'Weapon of the Ardalan Interdictor')], data, archive)
+    expect(gunPlan.errors).toEqual([])
+    const gunBody = gunPlan.files.find((f) => f.target === 'models/heroes/sniper/sniper.vmdl_c')
+    expect(gunBody?.overlayAnimations).toEqual(['models/items/sniper/scifi_sniper_test_gun/scifi_sniper_test_gun.vmdl_c'])
+    expect(gunBody?.stripActivities).toEqual(['gun'])
+  })
 })

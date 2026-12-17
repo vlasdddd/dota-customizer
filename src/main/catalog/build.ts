@@ -944,6 +944,8 @@ export interface SupportOperation {
   renumberSequences?: boolean
   /** вписать в rest-позу скелета позу первого кадра idle-анимации для костей, которых нет в теле героя */
   bakeIdlePose?: boolean
+  /** Модели-предметы, анимации уникальных костей которых переносятся в модель тела (ANIM/AGRP/скелет) */
+  overlayAnimations?: string[]
 }
 
 export interface SupportEvaluation {

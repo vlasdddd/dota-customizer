@@ -14,6 +14,7 @@ import { withBodygroups, withoutMeshes } from '../game/model-bodygroups'
 import { withoutCloth } from '../game/model-cloth'
 import { withSkin } from '../game/model-skin'
 import { bakeIdlePose } from '../game/model-idle-pose'
+import { withWearableAnimations } from '../game/model-wearable-animation'
 import { numberedAs, withMotionOf } from '../game/model-sequences'
 import { compiledPathFor } from '../catalog/build'
 import { asModel } from '../game/model-anim'
@@ -673,12 +674,14 @@ export class PackInstaller {
           bakeIdlePose: boolean
           /** Stock path of the hero body the model is combined with in the game. */
           bakeHostTarget: string | null
+          /** Wearable models whose extra-bone animation tracks are copied into this hero body. */
+          overlayAnimations: string[]
         }
         const planned = new Map<string, PlannedEntry>()
         const ensurePlanned = (target: string, source: string, kind: PlannedEntry['kind']): PlannedEntry => {
           const existing = planned.get(target)
           if (existing) return existing
-          const made: PlannedEntry = { source, kind, inject: [], children: [], strip: [], attachCopies: [], needsSurface: false, mergeModels: [], skin: 0, bodygroups: new Map(), hideModel: false, stripCloth: false, renumberSequences: false, bakeIdlePose: false, bakeHostTarget: null }
+          const made: PlannedEntry = { source, kind, inject: [], children: [], strip: [], attachCopies: [], needsSurface: false, mergeModels: [], skin: 0, bodygroups: new Map(), hideModel: false, stripCloth: false, renumberSequences: false, bakeIdlePose: false, bakeHostTarget: null, overlayAnimations: [] }
           planned.set(target, made)
           return made
         }
@@ -702,6 +705,9 @@ export class PackInstaller {
           }
           if (file.mergeModels?.length) {
             entry.mergeModels = [...new Set([...entry.mergeModels, ...file.mergeModels])]
+          }
+          if (file.overlayAnimations?.length) {
+            entry.overlayAnimations = [...new Set([...entry.overlayAnimations, ...file.overlayAnimations])]
           }
           if (file.skin && file.skin > 0 && entry.skin === 0) entry.skin = file.skin
           for (const rule of file.bodygroups || []) {
@@ -873,6 +879,22 @@ export class PackInstaller {
             try {
               bytes = withSkin(bytes, entry.skin) ?? bytes
             } catch { /* модель без читаемых наборов материалов остаётся как есть */ }
+          }
+          if (entry.kind === 'model' && entry.overlayAnimations.length > 0) {
+            // Animated wearables (Sniper's Ardalan pack/rifle, Full-Bore cloak, ...) under stock
+            // paths lose their own clips; copy their extra-bone tracks into the hero body model so
+            // the combined piece moves with the hero instead of resting on its idle pose.
+            const donors: Buffer[] = []
+            for (const source of entry.overlayAnimations) {
+              const actual = planned.get(source)?.source ?? source
+              try {
+                const model = archive.read(actual)
+                if (model) donors.push(model)
+              } catch { /* missing optional donor: the rest of the body still builds */ }
+            }
+            if (donors.length > 0) {
+              try { bytes = withWearableAnimations(bytes, donors) } catch { /* keep the body as it is */ }
+            }
           }
           if (entry.kind === 'model' && entry.mergeModels.length > 0) {
             const donors = [...new Set(entry.mergeModels.map((m) => planned.get(m)?.source ?? m))]
