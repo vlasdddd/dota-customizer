@@ -3,8 +3,10 @@ import fs from 'node:fs'
 import { VpkArchive } from '../src/main/game/vpk'
 import { staticWearableForHost } from '../src/main/game/model-static-wearable'
 import { mergedModel } from '../src/main/game/model-merge'
+import { prepareIoCoreDonor, IO_OTHER_SKIN_MODELS } from '../src/main/game/model-io-core'
+import { alignIoBodyToStock, IO_ARCANA_FIT_SCALE } from '../src/main/game/model-root-shift'
 import { modelBoneNameMap, remapSnapshotBones } from '../src/main/game/model-snapshot-bones'
-import { bakeIdlePose } from '../src/main/game/model-idle-pose'
+import { bakeIdlePose, idleRootPose } from '../src/main/game/model-idle-pose'
 import { modelBoneNames } from '../src/main/game/model-attachments'
 import { readKv3, numberOf } from '../src/main/game/kv3'
 import { references, resourceBlock, resourceBlocks } from '../src/main/game/resource'
@@ -223,4 +225,44 @@ describe.skipIf(!fs.existsSync(STOCK))('an item with its own skeleton made into 
     }
   }, 60000)
 
+  it('Io other skins receive the stock opaque orb merged onto their existing root bone', () => {
+    for (const skinPath of IO_OTHER_SKIN_MODELS) {
+      const skin = read(skinPath)
+      const core = read('models/heroes/wisp/wisp.vmdl_c')
+      const before = [...modelBoneNames(skin)]
+      const prepared = prepareIoCoreDonor(core, skin)
+      expect(prepared).not.toBeNull()
+      const merged = mergedModel(skin, prepared!)
+      expect(merged).not.toBeNull()
+      expect([...modelBoneNames(merged!)]).toEqual(before)
+      const mdats = resourceBlocks(merged!).filter((b) => b.name === 'MDAT')
+      expect(mdats).toHaveLength(3)
+      const last = mdats[2]
+      const kv = readKv3(merged!.subarray(last.at, last.at + last.size))
+      const orbBones = list(get(get(kv.root, 'm_skeleton'), 'm_bones'))
+      expect(orbBones).toHaveLength(1)
+      expect(text(get(orbBones[0], 'm_boneName'))).toBe(before[0])
+      expect(references(merged!)).toEqual(expect.arrayContaining(['materials/models/heroes/io/io_color.vmat']))
+    }
+  }, 60000)
+
+  it('Io arcana is scaled and centred inside the stock Io orb so other skins hide it', () => {
+    const stock = read('models/heroes/wisp/wisp.vmdl_c')
+    const arcana = read('models/items/io/io_ti7/io_ti7.vmdl_c')
+    const out = alignIoBodyToStock(arcana, stock)
+    expect(out).not.toBe(arcana)
+    const stockIdle = idleRootPose(stock)!
+    const before = idleRootPose(arcana)!
+    const after = idleRootPose(out)!
+    // The animated idle root is moved onto the stock orb's root (z ~ 130.5).
+    expect(stockIdle.position[2]).toBeCloseTo(130.5, 1)
+    expect(before.position[2]).toBeGreaterThan(135)
+    expect(after.position[2]).toBeCloseTo(stockIdle.position[2], 1)
+    // Root scale fits the card corners inside the 51-unit stock orb (idle radius ~55 -> ~43).
+    const agrp = readKv3(resourceBlock(out, 'AGRP').data)
+    const root = list(get(get(agrp.root, 'm_decodeKey'), 'm_boneArray'))[0]
+    expect(num(agrp, get(root, 'm_scale'))).toBeCloseTo(IO_ARCANA_FIT_SCALE, 3)
+    // Validation: transformed idle root is still read by the animation reader and stays finite.
+    expect(after.position.every(Number.isFinite)).toBe(true)
+  }, 60000)
 })

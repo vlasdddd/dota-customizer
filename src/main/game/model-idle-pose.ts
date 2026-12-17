@@ -301,6 +301,19 @@ function setArrayFloat(kv: Kv3Block, arr: Arr, index: number, value: number, fal
   return true
 }
 
+/** The first idle sequence's first-frame root bone name and model-space position. */
+export function idleRootPose(model: Buffer): { name: string; position: number[] } | null {
+  try {
+    const pose = idleFrame(model)
+    if (!pose) return null
+    const index = pose.bones.findIndex((b) => b.parent === null || b.parent < 0)
+    if (index < 0) return null
+    return { name: pose.bones[index].name, position: [...pose.stands[index].position] }
+  } catch {
+    return null
+  }
+}
+
 /**
  * `model` with every bone absent from `hostBones` moved to the first frame of its idle sequence.
  * Returns the same buffer when the model has no idle clip, no differing unique bones, or cannot be read.
