@@ -100,6 +100,7 @@ export function categoryLabel(category: string): string {
     heroes: 'Герои',
     'attack-effects': 'Эффекты атак',
     'other-effects': 'Другие эффекты',
+    weather: 'Погода',
     structures: 'Постройки',
     couriers: 'Курьеры',
     wards: 'Варды',

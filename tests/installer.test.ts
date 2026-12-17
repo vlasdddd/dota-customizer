@@ -24,7 +24,7 @@ function slot(overrides: Partial<CatalogSlot> & { id: string; defaultModel: stri
 function applyBase(over: Partial<CatalogItem['apply']> = {}): CatalogItem['apply'] {
   return {
     model: null, summon: null, entitySwaps: [], pathSwaps: [], formSwaps: [], snapshots: [], particles: [], particleCombined: [], particleCreate: [], skin: 0, bodygroups: [], additionalModels: [], attackEffects: [], sounds: [], responseCriteria: [], pictures: [], activities: [],
-    courierGround: null, courierFlying: null, persona: false, terrainWord: null, heroModelOverride: null,
+    courierGround: null, courierFlying: null, weatherParticle: null, persona: false, terrainWord: null, heroModelOverride: null,
     unsupportedTypes: [], modifierTypes: [], ...over
   }
 }

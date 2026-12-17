@@ -339,7 +339,10 @@ export class CatalogService {
       if (!item) continue
       const ev = evaluateCategoryItemSupport(archive, categoryId, item, data.unitModels, Object.values(data.items))
       const note = ev.level === 'full'
-        ? (categoryId === 'terrains' ? 'Карта ландшафта устанавливается как maps/dota.vpk' : categoryId === 'attack-effects' || categoryId === 'other-effects' ? 'Замена частиц через VPK' : def.installable ? 'Модели и частицы заменяются в VPK' : def.supportNote)
+        ? (categoryId === 'terrains' ? 'Карта ландшафта устанавливается как maps/dota.vpk'
+          : categoryId === 'weather' ? 'Погодная частица и профили света записываются в VPK карты; soundscape не меняется'
+            : categoryId === 'attack-effects' || categoryId === 'other-effects' ? 'Замена частиц через VPK'
+              : def.installable ? 'Модели и частицы заменяются в VPK' : def.supportNote)
         : ev.level === 'partial'
           ? ev.notes.join(' · ')
           : def.installable ? (ev.notes[0] || 'Установка недоступна') : def.supportNote
@@ -354,7 +357,7 @@ export class CatalogService {
 
   findCategoryForItem(itemId: string): CategoryId | null {
     if (!this.data) return null
-    const preferred: CategoryId[] = ['attack-effects', 'other-effects', 'structures', 'couriers', 'wards', 'terrains']
+    const preferred: CategoryId[] = ['attack-effects', 'other-effects', 'weather', 'structures', 'couriers', 'wards', 'terrains']
     for (const cat of preferred) {
       if (this.data.categories[cat].itemIds.includes(itemId)) return cat
     }
@@ -371,7 +374,10 @@ export class CatalogService {
       const ev = evaluateCategoryItemSupport(this.archive, cat, item, this.data.unitModels, Object.values(this.data.items))
       return makeItemSummary(item, {
         installable: ev.level,
-        supportNote: ev.level === 'full' ? (def.installable && cat !== 'attack-effects' && cat !== 'other-effects' ? 'Ресурсы заменяются в VPK' : 'Замена частиц через VPK') : ev.level === 'partial' ? ev.notes.join(' · ') : def.installable ? ev.notes[0] || 'Установка недоступна' : def.supportNote,
+        supportNote: ev.level === 'full'
+          ? cat === 'weather' ? 'Погодная частица и профили света записываются в VPK карты; soundscape не меняется'
+            : def.installable && cat !== 'attack-effects' && cat !== 'other-effects' ? 'Ресурсы заменяются в VPK' : 'Замена частиц через VPK'
+          : ev.level === 'partial' ? ev.notes.join(' · ') : def.installable ? ev.notes[0] || 'Установка недоступна' : def.supportNote,
         ...this.categoryContext(item, cat)
       })
     }

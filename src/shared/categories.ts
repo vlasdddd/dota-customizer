@@ -43,6 +43,16 @@ export const CATEGORY_DEFS: CategoryDef[] = [
     supportNote: 'Замена частиц через VPK'
   },
   {
+    id: 'weather',
+    title: 'Погода',
+    tagline: 'Дождь, снег и другие эффекты погоды',
+    description: 'Погодные эффекты из установленной Dota 2. Частица и настройки света/тумана карты записываются в VPK.',
+    icon: 'cloud-rain',
+    accent: '#72c7e8',
+    installable: true,
+    supportNote: 'Погодная частица и световые профили карты записываются в VPK; soundscape игры не меняется'
+  },
+  {
     id: 'structures',
     title: 'Постройки',
     tagline: 'Башни, крипы, Рошан и древние',

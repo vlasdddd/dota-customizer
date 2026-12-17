@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import {
-  Shield, Zap, Sparkles, Package, Eye, Mountain, Image, Music, LayoutGrid, Layers, UserRound,
+  Shield, Zap, Sparkles, Package, Eye, Mountain, Image, Music, LayoutGrid, Layers, UserRound, CloudRain,
   CircleUserRound, Crown, Shirt, Hand, Swords, Wind, Footprints, Feather, Gem, Flame, Box,
   CircleDot, Castle, type LucideIcon
 } from 'lucide-react'
@@ -9,6 +9,7 @@ const CATEGORY_ICONS: Record<string, LucideIcon> = {
   shield: Shield,
   zap: Zap,
   sparkles: Sparkles,
+  'cloud-rain': CloudRain,
   package: Package,
   castle: Castle,
   eye: Eye,

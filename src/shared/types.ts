@@ -2,6 +2,7 @@ export type CategoryId =
   | 'heroes'
   | 'attack-effects'
   | 'other-effects'
+  | 'weather'
   | 'structures'
   | 'couriers'
   | 'wards'

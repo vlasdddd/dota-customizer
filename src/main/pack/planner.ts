@@ -16,6 +16,8 @@ export interface ConfigPlan {
   reason: string
   /** Для ландшафта: слово из maps/dota_<word>.vpk, чья карта станет maps/dota.vpk */
   terrainWord?: string | null
+  /** Погодная частица из ресурсов Dota, записываемая в световые зоны карты. */
+  weatherParticle?: string | null
 }
 
 export interface PlannedFile {
@@ -95,6 +97,7 @@ export interface PackPlan {
   soundSwaps: SoundSwap[]
   /** критерии голоса (response_criteria) для перезаписи soundevents */
   voiceCues: VoiceCue[]
+  weatherParticle: string | null
 }
 
 /** Строит файловый план для всех конфигураций пака и проверяет конфликты путей. */
@@ -420,6 +423,43 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
       if (bodygroupRules.length > 0) attachBodygroups(heroOperations, bodygroupRules, hero.model, archive)
       operations.push(...heroOperations)
     } else {
+      if (config.category === 'weather') {
+        const selection = config.selections[0]
+        const item = selection ? data.items[selection.itemId] : null
+        if (config.selections.length !== 1 || !item?.apply.weatherParticle) {
+          plans.push({
+            config,
+            category: config.category,
+            status: 'unsupported',
+            operations: [],
+            warnings: ['Выберите один погодный эффект, доступный в ресурсах установленной Dota 2'],
+            reason: 'Погодный эффект не найден в каталоге'
+          })
+          continue
+        }
+        const evaluation = evaluateCategoryItemSupport(archive, 'weather', item, data.unitModels, Object.values(data.items))
+        if (evaluation.level === 'none') {
+          plans.push({
+            config,
+            category: config.category,
+            status: 'unsupported',
+            operations: [],
+            warnings: evaluation.notes,
+            reason: evaluation.notes[0] || 'Погодный эффект недоступен'
+          })
+        } else {
+          plans.push({
+            config,
+            category: config.category,
+            status: 'ready',
+            operations: evaluation.operations,
+            warnings: [],
+            reason: 'Погодный эффект будет встроен в maps/dota.vpk из ресурсов установленной игры',
+            weatherParticle: item.apply.weatherParticle
+          })
+        }
+        continue
+      }
       if (config.category === 'terrains') {
         const selection = config.selections[0]
         const item = selection ? data.items[selection.itemId] : null
@@ -661,6 +701,15 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
     }
     errors.push(`Конфликт ландшафтов: выберите только один из них (${owners.join(', ')}).`)
   }
+  const weatherPlans = plans.filter((p) => p.weatherParticle && (p.status === 'ready' || p.status === 'partial'))
+  if (weatherPlans.length > 1) {
+    const owners = weatherPlans.map((p) => p.config.title)
+    for (const p of weatherPlans) {
+      p.status = 'conflict'
+      p.warnings.push(`Конфликт погоды: одновременно можно установить только один эффект (${owners.join(', ')})`)
+    }
+    errors.push(`Конфликт погоды: выберите только один эффект (${owners.join(', ')}).`)
+  }
   const warnings: string[] = []
   for (const plan of plans) {
     if (plan.status === 'partial') {
@@ -671,7 +720,11 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
   }
   const supportedCount = plans.filter((p) => p.status === 'ready' || p.status === 'partial').length
   const unsupportedCount = plans.filter((p) => p.status === 'unsupported' || p.status === 'conflict').length
-  return { plans, files, conflicts, errors, warnings, supportedCount, unsupportedCount, emblemParticles, emblemAttackParticles, soundSwaps, voiceCues }
+  return {
+    plans, files, conflicts, errors, warnings, supportedCount, unsupportedCount,
+    emblemParticles, emblemAttackParticles, soundSwaps, voiceCues,
+    weatherParticle: weatherPlans[0]?.weatherParticle || null
+  }
 }
 
 export function supportLabel(level: SupportLevel): string {

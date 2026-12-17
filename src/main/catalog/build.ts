@@ -2,6 +2,7 @@ import { parseKV1, kvObject, kvString, type KVObject, type KVValue } from '../ga
 import { Localization, parseLocalization } from '../game/loc'
 import type { VpkArchive } from '../game/vpk'
 import { modelSkinMaterials } from '../game/model-skin'
+import { WEATHER_PARTICLES } from '../game/weather'
 import { CATEGORY_BY_ID } from '../../shared/categories'
 import { ATTR_LABELS, RARITY_LABELS } from '../../shared/categories'
 import type { Attr, CategoryId, CategoryMeta, ItemSummary, HeroSummary } from '../../shared/types'
@@ -260,6 +261,7 @@ function extractApply(raw: KVObject): ItemApplySource {
   let courierGroundDire: string | null = null
   let courierFlyingDire: string | null = null
   const courierModelPaths: CourierModelPath[] = []
+  let weatherParticle: string | null = null
   let persona = false
   let terrainWord: string | null = null
   const unsupported: string[] = []
@@ -421,6 +423,10 @@ function extractApply(raw: KVObject): ItemApplySource {
           // Ландшафт: maps/dota.vmap → maps/dota_<word>.vmap; сам ландшафт ставится файлом maps/dota.vpk.
           const match = /^maps\/dota_([a-z0-9_]+)\.vmap$/i.exec(modifier)
           if (asset === 'maps/dota.vmap' && match) terrainWord = match[1].toLowerCase()
+        } else if (type === 'weather') {
+          const weatherType = Number.parseInt(kvString(mod.weather_type).trim(), 10)
+          weatherParticle = WEATHER_PARTICLES[weatherType] || null
+          if (!weatherParticle) unsupported.push(type)
         } else if (type === 'diretide_effect') {
           // Эмблемы Diretide задают эффект атаки через asset "emblem_attack_effect".
           // В файловом моде частица attack_modifier_* вешается дочерней к частице атаки
@@ -475,6 +481,7 @@ function extractApply(raw: KVObject): ItemApplySource {
     courierGroundDire,
     courierFlyingDire,
     courierModelPaths,
+    weatherParticle,
     persona,
     terrainWord,
     heroModelOverride: null,
@@ -823,6 +830,7 @@ export function buildCatalog(input: BuildCatalogInput): CatalogData {
     heroes: [],
     'attack-effects': [],
     'other-effects': [],
+    weather: [],
     structures: [],
     couriers: [],
     wards: [],
@@ -859,6 +867,12 @@ export function buildCatalog(input: BuildCatalogInput): CatalogData {
     if (!apply.particles.some((p) => p.from === ATTACK_MODIFIER_STOCK)) continue
     ensureItem(id)
     pushCategory('attack-effects', id)
+  }
+  for (const id of itemIds) {
+    const raw = kvObject(rawItems[id])
+    if (!raw || kvString(raw.baseitem) === '1' || kvString(raw.item_slot).toLowerCase() !== 'weather') continue
+    const item = ensureItem(id)
+    if (item?.apply.weatherParticle) pushCategory('weather', id)
   }
 
   // В каталоге остаётся только то, что реально устанавливается файлами в текущей сборке игры.
@@ -1364,6 +1378,10 @@ export function evaluateCategoryItemSupport(
     operations.push({ target, source, kind })
   }
 
+  if (category === 'weather') {
+    if (apply.weatherParticle) addOp(apply.weatherParticle, apply.weatherParticle, 'particle')
+  }
+
   if (category === 'couriers') {
     // The server selects a model path from the equipped courier's own item entry, not just
     // Default Courier's donkey paths. Replace every courier model path with the chosen look so
@@ -1435,7 +1453,6 @@ export function evaluateCategoryItemSupport(
       }
     }
   }
-
   for (const swap of apply.entitySwaps) {
     const target = resolveUnitModelFromMap(unitModels, swap.asset)
     if (target) addOp(target, swap.model, 'model')

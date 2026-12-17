@@ -136,7 +136,7 @@ async function run() {
     await page.waitForSelector('text=Что будем менять?', { timeout: 120000 })
     await page.waitForTimeout(500)
     const createText = await page.locator('main').innerText()
-    assert(createText.includes('Постройки') && createText.includes('Ландшафты') && createText.includes('Курьеры'), 'all installable categories are present')
+    assert(createText.includes('Постройки') && createText.includes('Ландшафты') && createText.includes('Курьеры') && createText.includes('Погода'), 'all installable categories are present')
     assert(!createText.includes('Фоны') && !createText.includes('Звуки') && !createText.includes('Игровой интерфейс'), 'preview-only categories are not shown')
     await shot('01-create.png')
     await assertPageScrolls('главная «Создать пак»')
@@ -346,7 +346,15 @@ async function run() {
     await confirmAdd()
     log('ward Slayer\'s Glare added')
 
-    // --- 8. Terrain (maps/dota.vpk) ---
+    // --- 8. Weather: installed Dota particle plus weather/light profiles in the map VPK ---
+    await openCategory('Погода')
+    const rainCard = itemCard('10706')
+    assert((await rainCard.innerText()).includes('Поддерживается'), 'Weather Rain is installable')
+    await rainCard.click()
+    await confirmAdd()
+    log('Weather Rain added')
+
+    // --- 9. Terrain (maps/dota.vpk) ---
     await openCategory('Ландшафты')
     const terrainCard = itemCard('11171')
     assert((await terrainCard.innerText()).includes('Поддерживается'), 'spring terrain is installable')
@@ -364,7 +372,7 @@ async function run() {
     await page.waitForSelector('text=Общий пак изменений')
     await page.waitForTimeout(600)
     const packRows = await page.locator('main h3').count()
-    assert(packRows === 8, `pack contains 8 configurations (got ${packRows})`)
+    assert(packRows === 9, `pack contains 9 configurations (got ${packRows})`)
     assert(!(await page.locator('main').innerText()).includes('будут пропущены'), 'pack has no configs that will be skipped')
     await shot('09-pack-all.png')
     log(`pack overview: ${packRows} configurations, none skipped`)
@@ -413,6 +421,7 @@ async function run() {
       'models/heroes/juggernaut/juggernaut.vmdl_c',
       'models/heroes/crystal_maiden/crystal_maiden.vmdl_c',
       'models/props_structures/tower_good.vmdl_c',
+      'particles/rain_fx/econ_rain.vpcf_c',
       'models/props_gameplay/donkey.vmdl_c',
       'models/props_gameplay/donkey_dire.vmdl_c',
       'models/props_gameplay/donkey_wings.vmdl_c',
@@ -482,6 +491,11 @@ async function run() {
     assert(mapPaths.includes('maps/dota.vmap_c'), 'terrain map vmap is renamed to stock maps/dota.vmap_c')
     assert(mapPaths.every((p) => !/dota_spring/i.test(p)), 'terrain entries carry no dota_spring paths')
     assert(mapPaths.length > 900, `terrain maps/dota.vpk carries the whole terrain overlay (${mapPaths.length} entries, ${(mapBytes.length / 1024 / 1024).toFixed(1)} MB)`)
+    const mapArchive = new vpkMod.VpkArchive(mapPath)
+    const entityLump = mapArchive.read('maps/dota/entities/default_ents.vents_c')
+    assert(entityLump, 'weather map entity lump is present')
+    assert(entityLump.toString('latin1').includes('particles/rain_fx/econ_rain.vpcf'), 'weather particle is embedded in the map light zones')
+    mapArchive.close()
     const installedEntryCount = verified.entries
     log(`VPK verified: ${verified.entries} files, ${(bytes.length / 1024).toFixed(0)} KB; terrain maps/dota.vpk: ${mapIndex.entries.length} entries, ${(mapBytes.length / 1024 / 1024).toFixed(1)} MB`)
     // Без переключения AudioLanguage игра не монтирует dota_russian (именно поэтому моды не появлялись в игре).
@@ -499,12 +513,12 @@ async function run() {
     await page.waitForTimeout(900)
     const installedText = await page.locator('main').innerText()
     assert(installedText.includes('Пак загружен в Dota 2'), 'installed banner shown')
-    assert(installedText.includes('pak30_dir.vpk') && installedText.includes('+ карта ландшафта'), 'installed banner names pak30 and terrain map')
+    assert(installedText.includes('pak30_dir.vpk') && installedText.includes('+ maps/dota.vpk'), 'installed banner names pak30 and the generated terrain/weather map')
     assert(installedText.includes('В игре: установлено') || installedText.includes('В игре: частично'), 'pack cards show installed states')
     assert(!installedText.includes('В игре: пропущено'), 'no config was skipped during install')
     await mainScroller().evaluate((el) => el.scrollTo(0, 0))
     await shot('11-pack-installed.png')
-    log('all 8 configurations installed (pak30 + terrain map)')
+    log('all 9 configurations installed (pak30 + terrain map + weather)')
 
     // --- Simulated Dota 2 update: incremental check + automatic rebuild ---
     const steamInfPath = path.join(sandbox, 'game', 'dota', 'steam.inf')
@@ -537,7 +551,7 @@ async function run() {
     assert(vpkMod.verifyVpkBuffer(fs.readFileSync(mapPath)).ok, 'rebuilt terrain map verifies')
     await mainScroller().evaluate((el) => el.scrollTo(0, 0))
     await shot('12-pack-update-banner.png')
-    log('incremental update flow: update detected, all compatible configs rebuilt (pak + terrain map)')
+    log('incremental update flow: update detected, all compatible configs rebuilt (pak + map/weather)')
 
     // --- Cleanup extra paks: keep only the installed pack and terrain map ---
     const extraPak = path.join(sandbox, 'game', 'dota_russian', 'pak31_dir.vpk')

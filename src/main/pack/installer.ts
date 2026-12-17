@@ -20,6 +20,8 @@ import { compiledPathFor } from '../catalog/build'
 import { asModel } from '../game/model-anim'
 import { renamed } from '../game/resource-rename'
 import { references } from '../game/resource'
+import { applyWeatherToEntityLump, weatherFallbackType, weatherProfiles } from '../game/map-weather'
+import { WEATHER_TYPE_BY_PARTICLE } from '../game/weather'
 import { buildSoundEntries } from '../game/item-sounds'
 import type {
   AppEvent,
@@ -204,24 +206,53 @@ export function movedTerrainPath(p: string, word: string): string {
   return p
 }
 
-/** Собирает maps/dota.vpk из maps/dota_<word>.vpk: пути и ссылки внутри файлов переименовываются в стоковые maps/dota. */
-export function buildTerrainVpk(mapVpkPath: string, word: string): { buffer: Buffer; entryCount: number; entries: string[]; sizeBytes: number } {
-  if (!/^[a-z0-9_]+$/i.test(word)) throw new Error('Некорректное имя ландшафта')
+/** Собирает maps/dota.vpk из карты Dota: переносит terrain paths и встраивает выбранную погоду в световые зоны. */
+export function buildTerrainVpk(
+  mapVpkPath: string,
+  word: string | null,
+  weatherParticle: string | null = null,
+  weatherMapPath?: string
+): { buffer: Buffer; entryCount: number; entries: string[]; sizeBytes: number } {
+  if (word && !/^[a-z0-9_]+$/i.test(word)) throw new Error('Некорректное имя ландшафта')
   const src = new VpkArchive(mapVpkPath)
+  let weatherMap: VpkArchive | null = null
   try {
+    const sourceLumps = weatherParticle
+      ? src.list().filter((entry) => entry.path.toLowerCase().endsWith('.vents_c')).map((entry) => src.read(entry.path)).filter((bytes): bytes is Buffer => !!bytes)
+      : []
+    const fallbackType = weatherParticle ? weatherFallbackType(sourceLumps) : null
+    let profiles = new Map()
+    if (weatherParticle) {
+      weatherMap = new VpkArchive(weatherMapPath || mapVpkPath)
+      const defaultLumps = weatherMap.list()
+        .filter((entry) => entry.path.toLowerCase().endsWith('.vents_c'))
+        .map((entry) => weatherMap!.read(entry.path))
+        .filter((bytes): bytes is Buffer => !!bytes)
+      const weatherType = WEATHER_TYPE_BY_PARTICLE.get(weatherParticle)
+      if (!weatherType) throw new Error(`Неизвестная погодная частица из Dota: ${weatherParticle}`)
+      profiles = weatherProfiles(defaultLumps, weatherType)
+      if (profiles.size < 4) throw new Error(`В maps/dota.vpk не найдены все световые профили для погоды ${weatherParticle}`)
+    }
     const entries: VpkWriteEntry[] = []
+    let weatherZones = 0
     for (const entry of src.list()) {
-      const target = movedTerrainPath(entry.path, word)
+      const target = word ? movedTerrainPath(entry.path, word) : entry.path
       let data = src.read(entry.path)
       if (!data) throw new Error(`Не удалось прочитать ${entry.path} из ${path.basename(mapVpkPath)}`)
       // Terrain maps name each other by maps/dota_<word>/... paths inside the compiled files. Renaming
       // only the VPK entry paths leaves the terrain's world/entities/navigation references dangling, so
       // the game loads the shell but the map has no walkable nav/entities.
-      if (entry.path.toLowerCase().endsWith('_c')) {
+      if (word && entry.path.toLowerCase().endsWith('_c')) {
         data = renamed(data, (s) => movedTerrainPath(s, word))
+      }
+      if (weatherParticle && entry.path.toLowerCase().endsWith('.vents_c')) {
+        const applied = applyWeatherToEntityLump(data, weatherParticle, profiles, fallbackType)
+        data = applied.data
+        weatherZones += applied.zones
       }
       entries.push({ path: target, data })
     }
+    if (weatherParticle && weatherZones === 0) throw new Error('На карте не найдены световые зоны для погодного эффекта')
     if (entries.length === 0) throw new Error(`Архив ландшафта ${path.basename(mapVpkPath)} пуст`)
     const buffer = buildVpk(entries)
     const verified = verifyVpkBuffer(buffer)
@@ -229,6 +260,7 @@ export function buildTerrainVpk(mapVpkPath: string, word: string): { buffer: Buf
     return { buffer, entryCount: entries.length, entries: entries.map((e) => e.path), sizeBytes: buffer.length }
   } finally {
     src.close()
+    weatherMap?.close()
   }
 }
 
@@ -530,7 +562,9 @@ export class PackInstaller {
     const hasMain = plan.files.length > 0
     const terrainPlan = plan.plans.find((p) => p.terrainWord && (p.status === 'ready' || p.status === 'partial'))
     const terrainWord = terrainPlan?.terrainWord || null
-    if (!hasMain && !terrainWord) {
+    const weatherParticle = plan.weatherParticle
+    const needsMapVpk = Boolean(terrainWord || weatherParticle)
+    if (!hasMain && !needsMapVpk) {
       const reason = plan.unsupportedCount > 0
         ? 'В паке нет конфигураций, которые можно установить файлами. ' + (plan.plans.find((p) => p.status === 'unsupported')?.reason || '')
         : 'Не найдено ни одной операции для установки.'
@@ -541,7 +575,7 @@ export class PackInstaller {
       'compat',
       'Совместимость модификаций',
       plan.unsupportedCount > 0 ? 'warn' : 'ok',
-      `Будет установлено: ${plan.supportedCount} из ${configs.length} конфигураций · файлов: ${plan.files.length}${terrainWord ? ` + карта ландшафта (${terrainWord})` : ''}${plan.unsupportedCount ? ` · пропущено: ${plan.unsupportedCount}` : ''}`
+      `Будет установлено: ${plan.supportedCount} из ${configs.length} конфигураций · файлов: ${plan.files.length}${terrainWord ? ` + карта ландшафта (${terrainWord})` : ''}${weatherParticle ? ' + погода в карте' : ''}${plan.unsupportedCount ? ` · пропущено: ${plan.unsupportedCount}` : ''}`
     )
 
     step('files', 'Файлы игры и ресурсы', 'pending', 'Проверяем наличие исходных ресурсов…')
@@ -553,13 +587,17 @@ export class PackInstaller {
     if (hasMain && (!fs.existsSync(path.join(info.gameDir, 'pak01_dir.vpk')) || !fs.existsSync(path.join(info.gameDir, 'pak01_000.vpk')))) {
       missing.push('не найдены базовые архивы pak01_dir.vpk / pak01_000.vpk')
     }
-    const mapSourcePath = terrainWord ? path.join(info.gameDir, 'maps', `dota_${terrainWord}.vpk`) : null
-    if (mapSourcePath && !fs.existsSync(mapSourcePath)) missing.push(`не найден архив ландшафта maps/dota_${terrainWord}.vpk`)
+    const defaultMapPath = path.join(info.gameDir, 'maps', 'dota.vpk')
+    const mapSourcePath = terrainWord
+      ? path.join(info.gameDir, 'maps', `dota_${terrainWord}.vpk`)
+      : weatherParticle ? defaultMapPath : null
+    if (terrainWord && mapSourcePath && !fs.existsSync(mapSourcePath)) missing.push(`не найден архив ландшафта maps/dota_${terrainWord}.vpk`)
+    if (weatherParticle && !fs.existsSync(defaultMapPath)) missing.push('не найден базовый архив maps/dota.vpk для погодных профилей')
     if (missing.length > 0) {
       step('files', 'Файлы игры и ресурсы', 'error', missing.slice(0, 3).join('; '))
       return this.fail('install', checks, `Проверка файлов игры не пройдена: ${missing[0]}`, plan, plan.warnings)
     }
-    step('files', 'Файлы игры и ресурсы', 'ok', `Ресурсов найдено: ${plan.files.length}${mapSourcePath ? ` · карта maps/dota_${terrainWord}.vpk найдена` : ''}`)
+    step('files', 'Файлы игры и ресурсы', 'ok', `Ресурсов найдено: ${plan.files.length}${mapSourcePath ? ` · карта ${terrainWord ? `maps/dota_${terrainWord}.vpk` : 'maps/dota.vpk'} найдена` : ''}`)
 
     const previous = this.db.getInstalled()
     const previousModFolder = previous
@@ -601,7 +639,7 @@ export class PackInstaller {
     } else {
       step('slot', 'Слот загрузки VPK', 'ok', 'Только ландшафт: pakNN не требуется, карта ставится как maps/dota.vpk')
     }
-    const mapFinalPath = terrainWord ? path.join(modFolder, 'maps', 'dota.vpk') : null
+    const mapFinalPath = needsMapVpk ? path.join(modFolder, 'maps', 'dota.vpk') : null
 
     // Dota монтирует dota_<язык> только когда AudioLanguage совпадает с этим языком.
     // При английской озвучке папка dota_russian не монтируется, поэтому на время установки
@@ -1042,13 +1080,15 @@ export class PackInstaller {
         const verified = verifyVpkBuffer(vpkBuffer)
         if (!verified.ok) throw new Error(verified.error || 'Проверка собранного VPK не пройдена')
       }
-      if (terrainWord && terrainPlan && mapSourcePath) {
-        mapBuild = buildTerrainVpk(mapSourcePath, terrainWord)
-        appliedByConfig.set(terrainPlan.config.id, mapBuild.entryCount)
+      if (mapSourcePath && needsMapVpk) {
+        mapBuild = buildTerrainVpk(mapSourcePath, terrainWord, weatherParticle, weatherParticle ? defaultMapPath : undefined)
+        const mapOwner = terrainPlan || plan.plans.find((p) => p.weatherParticle && (p.status === 'ready' || p.status === 'partial'))
+        if (mapOwner) appliedByConfig.set(mapOwner.config.id, (appliedByConfig.get(mapOwner.config.id) ?? 0) + mapBuild.entryCount)
       }
       const parts: string[] = []
       if (vpkBuffer) parts.push(`VPK v2 · файлов: ${vpkEntryPaths.length} · ${(vpkBuffer.length / 1024).toFixed(0)} КБ`)
-      if (mapBuild) parts.push(`ландшафт maps/dota.vpk · ${mapBuild.entryCount} файлов · ${(mapBuild.buffer.length / 1024 / 1024).toFixed(1)} МБ`)
+      const mapLabel = terrainWord && weatherParticle ? 'ландшафт + погода' : terrainWord ? 'ландшафт' : weatherParticle ? 'погода' : 'карта'
+      if (mapBuild) parts.push(`${mapLabel} maps/dota.vpk · ${mapBuild.entryCount} файлов · ${(mapBuild.buffer.length / 1024 / 1024).toFixed(1)} МБ`)
       step('vpk', 'Подготовка VPK-пакетов', 'ok', `${parts.join(' · ')} · CRC подтверждены`)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -1247,7 +1287,7 @@ export class PackInstaller {
       step('installed', 'Установленный пак', 'warn', 'Установленных пакетов нет — оригиналы игры не изменялись')
       return { ok: true, action: 'restore', summary: 'Оригинальное состояние уже активно: установленных паков нет', checks, configs: [], warnings: [], finishedAt: Date.now() }
     }
-    step('installed', 'Установленный пак', 'ok', `${installed.pakName}${installed.extraFiles?.length ? ' + карта ландшафта' : ''} · файлов ${installed.fileCount}`)
+    step('installed', 'Установленный пак', 'ok', `${installed.pakName}${installed.extraFiles?.length ? ' + maps/dota.vpk' : ''} · файлов ${installed.fileCount}`)
     step('process', 'Игра не запущена', 'pending', 'Проверяем процессы Dota 2…')
     if (this.runningCheck()) {
       step('process', 'Игра не запущена', 'error', 'Dota 2 запущена. Закройте игру и повторите восстановление.')
