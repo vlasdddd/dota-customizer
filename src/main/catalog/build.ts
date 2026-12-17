@@ -14,6 +14,7 @@ import type {
   CatalogItem,
   CatalogSlot,
   CreatedParticle,
+  CourierModelPath,
   EntitySwap,
   ItemApplySource,
   ParticleSwap
@@ -258,6 +259,7 @@ function extractApply(raw: KVObject): ItemApplySource {
   let courierFlying: string | null = null
   let courierGroundDire: string | null = null
   let courierFlyingDire: string | null = null
+  const courierModelPaths: CourierModelPath[] = []
   let persona = false
   let terrainWord: string | null = null
   const unsupported: string[] = []
@@ -275,6 +277,19 @@ function extractApply(raw: KVObject): ItemApplySource {
         if (!mod) continue
         const type = kvString(mod.type).toLowerCase()
         if (!type) continue
+        const asset = kvString(mod.asset).trim()
+        const modifier = kvString(mod.modifier).trim()
+        // Keep paths from every courier style: the game can load a style-specific model path
+        // even though the catalog's chosen courier look is style 0.
+        if ((type === 'courier' || type === 'courier_flying') && /\.vmdl$/i.test(modifier)) {
+          const entry: CourierModelPath = {
+            path: modifier,
+            kind: type === 'courier' ? 'ground' : 'flying',
+            dire: asset.toLowerCase() === 'dire'
+          }
+          if (!courierModelPaths.some((p) => p.path.toLowerCase() === entry.path.toLowerCase()
+            && p.kind === entry.kind && p.dire === entry.dire)) courierModelPaths.push(entry)
+        }
         // Модификаторы без style и style 0 — общие/базовые; модификаторы выбранного стиля
         // предмета (например, style 1 для модели по умолчанию) тоже относятся к нашей модели.
         // Остальные альтернативные стили (style 2, …) не смешиваем: иначе один и тот же
@@ -282,8 +297,6 @@ function extractApply(raw: KVObject): ItemApplySource {
         const styleRaw = kvString(mod.style).trim()
         if (styleRaw !== '' && styleRaw !== '0' && styleRaw !== selectedStyle) continue
         modifierTypes.push(type)
-        const asset = kvString(mod.asset).trim()
-        const modifier = kvString(mod.modifier).trim()
 
         if (type === 'particle' || type === 'particle_clientside') {
           if (asset.startsWith('particles/') && modifier.startsWith('particles/')) {
@@ -461,6 +474,7 @@ function extractApply(raw: KVObject): ItemApplySource {
     courierFlying,
     courierGroundDire,
     courierFlyingDire,
+    courierModelPaths,
     persona,
     terrainWord,
     heroModelOverride: null,
@@ -865,7 +879,7 @@ export function buildCatalog(input: BuildCatalogInput): CatalogData {
       const it = catalogItems[itemId]
       if (!it) return false
       if (id === 'terrains') return Boolean(it.apply.terrainWord)
-      return evaluateCategoryItemSupport(archive, id, it, unitModels).operations.length > 0
+      return evaluateCategoryItemSupport(archive, id, it, unitModels, Object.values(catalogItems)).operations.length > 0
     })
   }
 
@@ -1323,7 +1337,8 @@ export function evaluateCategoryItemSupport(
   archive: { has(p: string): boolean },
   category: CategoryId,
   item: CatalogItem,
-  unitModels: Record<string, string> = {}
+  unitModels: Record<string, string> = {},
+  courierItems: readonly CatalogItem[] = []
 ): SupportEvaluation {
   const def = CATEGORY_BY_ID[category]
   if (!def.installable) return { level: 'none', operations: [], notes: [def.supportNote] }
@@ -1350,28 +1365,61 @@ export function evaluateCategoryItemSupport(
   }
 
   if (category === 'couriers') {
-    // Default Courier has four stock models: ground/flying for Radiant and Dire. In a match the
-    // server sets the courier's model from its own item table (the default donkey of the player's
-    // team), so all four paths must carry the chosen courier, numbered as their donkey so the
-    // server's animation index plays the courier's own clip.
+    // The server selects a model path from the equipped courier's own item entry, not just
+    // Default Courier's donkey paths. Replace every courier model path with the chosen look so
+    // this selection works in a match regardless of which courier item is equipped.
     const ground = apply.courierGround
     const flying = apply.courierFlying || ground
-    const groundDire = apply.courierGroundDire || ground
-    const flyingDire = apply.courierFlyingDire || flying
-    const courierPairs: Array<[string, string | null]> = [
-      [COURIER_STOCK_GROUND, ground],
-      [COURIER_STOCK_GROUND_DIRE, groundDire],
-      [COURIER_STOCK_FLYING, flying],
-      [COURIER_STOCK_FLYING_DIRE, flyingDire]
-    ]
-    for (const [target, source] of courierPairs) {
-      if (!source) continue
-      const before = operations.length
-      addOp(target, source, 'model')
-      if (operations.length > before) {
-        const op = operations[operations.length - 1]
-        op.renumberSequences = true
-        if (apply.skin > 0) op.skin = apply.skin
+    const sources: Record<'ground' | 'groundDire' | 'flying' | 'flyingDire', string | null> = {
+      ground: ground || null,
+      groundDire: apply.courierGroundDire || ground || null,
+      flying: flying || null,
+      flyingDire: apply.courierFlyingDire || flying || null
+    }
+    const targets = new Map<string, keyof typeof sources>()
+    const addTarget = (raw: string | null | undefined, kind: keyof typeof sources) => {
+      const target = compiledPathFor(raw || '')
+      if (target && archive.has(target) && !targets.has(target)) targets.set(target, kind)
+    }
+    addTarget(COURIER_STOCK_GROUND, 'ground')
+    addTarget(COURIER_STOCK_GROUND_DIRE, 'groundDire')
+    addTarget(COURIER_STOCK_FLYING, 'flying')
+    addTarget(COURIER_STOCK_FLYING_DIRE, 'flyingDire')
+    for (const courier of courierItems) {
+      if (courier.prefab !== 'courier') continue
+      if (courier.apply.courierModelPaths?.length) {
+        for (const model of courier.apply.courierModelPaths) {
+          const role = model.kind === 'ground'
+            ? model.dire ? 'groundDire' : 'ground'
+            : model.dire ? 'flyingDire' : 'flying'
+          addTarget(model.path, role)
+        }
+      } else {
+        // Old cached/constructed catalog objects may not yet have the all-style target list.
+        addTarget(courier.apply.courierGround, 'ground')
+        addTarget(courier.apply.courierGroundDire, 'groundDire')
+        addTarget(courier.apply.courierFlying, 'flying')
+        addTarget(courier.apply.courierFlyingDire, 'flyingDire')
+      }
+    }
+    const requiredSources = Object.values(sources).filter((source): source is string => Boolean(source))
+    if (!sources.ground || !sources.flying || requiredSources.some((source) => !archive.has(compiledPathFor(source)))) {
+      missing++
+    } else {
+      for (const [target, kind] of targets) {
+        const source = compiledPathFor(sources[kind]!)
+        if (!source || !archive.has(source)) {
+          missing++
+          continue
+        }
+        if (operations.some((op) => op.target === target)) continue
+        operations.push({
+          target,
+          source,
+          kind: 'model',
+          renumberSequences: true,
+          ...(apply.skin > 0 ? { skin: apply.skin } : {})
+        })
       }
     }
   }

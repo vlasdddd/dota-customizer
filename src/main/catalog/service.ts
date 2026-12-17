@@ -337,7 +337,7 @@ export class CatalogService {
     for (const id of cat.itemIds) {
       const item = data.items[id]
       if (!item) continue
-      const ev = evaluateCategoryItemSupport(archive, categoryId, item, data.unitModels)
+      const ev = evaluateCategoryItemSupport(archive, categoryId, item, data.unitModels, Object.values(data.items))
       const note = ev.level === 'full'
         ? (categoryId === 'terrains' ? 'Карта ландшафта устанавливается как maps/dota.vpk' : categoryId === 'attack-effects' || categoryId === 'other-effects' ? 'Замена частиц через VPK' : def.installable ? 'Модели и частицы заменяются в VPK' : def.supportNote)
         : ev.level === 'partial'
@@ -368,7 +368,7 @@ export class CatalogService {
     const cat = this.findCategoryForItem(itemId)
     if (cat) {
       const def = CATEGORY_BY_ID[cat]
-      const ev = evaluateCategoryItemSupport(this.archive, cat, item, this.data.unitModels)
+      const ev = evaluateCategoryItemSupport(this.archive, cat, item, this.data.unitModels, Object.values(this.data.items))
       return makeItemSummary(item, {
         installable: ev.level,
         supportNote: ev.level === 'full' ? (def.installable && cat !== 'attack-effects' && cat !== 'other-effects' ? 'Ресурсы заменяются в VPK' : 'Замена частиц через VPK') : ev.level === 'partial' ? ev.notes.join(' · ') : def.installable ? ev.notes[0] || 'Установка недоступна' : def.supportNote,

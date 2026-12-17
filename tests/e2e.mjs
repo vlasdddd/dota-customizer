@@ -417,6 +417,8 @@ async function run() {
       'models/props_gameplay/donkey_dire.vmdl_c',
       'models/props_gameplay/donkey_wings.vmdl_c',
       'models/props_gameplay/donkey_dire_wings.vmdl_c',
+      'models/courier/baby_rosh/babyroshan.vmdl_c',
+      'models/courier/smeevil_mammoth/smeevil_mammoth.vmdl_c',
       'models/props_gameplay/default_ward.vmdl_c',
       'particles/ui_mouseactions/selected_ring.vpcf_c'
     ]) assert(paths.includes(expected), `installed VPK overrides stock path ${expected}`)
@@ -428,6 +430,8 @@ async function run() {
     assert(checkVpk.read('models/props_gameplay/donkey_dire.vmdl_c')?.length > 10000, 'courier dire ground model installed')
     assert(checkVpk.read('models/props_gameplay/donkey_wings.vmdl_c')?.length > 10000, 'courier flying model installed')
     assert(checkVpk.read('models/props_gameplay/donkey_dire_wings.vmdl_c')?.length > 10000, 'courier dire flying model installed')
+    assert(checkVpk.read('models/courier/baby_rosh/babyroshan.vmdl_c')?.length > 10000, 'equipped paid courier model path also shows the selected courier')
+    assert(checkVpk.read('models/courier/smeevil_mammoth/smeevil_mammoth.vmdl_c')?.length > 10000, 'alternate courier style model path also shows the selected courier')
     assert(checkVpk.read('models/props_gameplay/default_ward.vmdl_c')?.length > 1000, 'ward model installed')
     // Эмблема: кольцо выбора героя вызывает эффект Diretide, а эффекты предметов прикреплены к моделям.
     const ringData = checkVpk.read('particles/ui_mouseactions/selected_ring.vpcf_c')

@@ -554,12 +554,25 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     const drodo = data.items['10003']!
     const drodoPlan = planPack([courierConfig('10003', drodo.name)], data, archive)
     expect(drodoPlan.errors).toEqual([])
+    const courierModels = drodoPlan.files.filter((f) => f.kind === 'model')
+    expect(courierModels.length).toBeGreaterThan(400)
     for (const [target, field] of Object.entries(targets)) {
       const file = drodoPlan.files.find((f) => f.target === target)
       const expected = (drodo.apply as any)[field] as string
       expect(file?.source, target).toBe(expected.toLowerCase().replace(/\.vmdl$/, '.vmdl_c'))
       expect(file?.renumberSequences, target).toBe(true)
     }
+    // The match may load an equipped courier's own item path instead of Default Courier's donkey.
+    // That path must show the selected look too, not the inventory courier left behind.
+    const paidCourierPath = 'models/courier/baby_rosh/babyroshan.vmdl_c'
+    expect(drodoPlan.files.find((f) => f.target === paidCourierPath)?.source)
+      .toBe(drodo.apply.courierGround!.toLowerCase().replace(/\.vmdl$/, '.vmdl_c'))
+    expect(drodoPlan.files.find((f) => f.target === paidCourierPath)?.renumberSequences).toBe(true)
+    const styledCourierPath = 'models/courier/smeevil_mammoth/smeevil_mammoth.vmdl_c'
+    expect(data.items['10174']?.apply.courierModelPaths?.some((p) => p.path.toLowerCase() === 'models/courier/smeevil_mammoth/smeevil_mammoth.vmdl')).toBe(true)
+    expect(drodoPlan.files.find((f) => f.target === styledCourierPath)?.source)
+      .toBe(drodo.apply.courierGround!.toLowerCase().replace(/\.vmdl$/, '.vmdl_c'))
+    expect(drodoPlan.files.find((f) => f.target === styledCourierPath)?.renumberSequences).toBe(true)
     // A courier with distinct Dire models puts its Dire models on the Dire stock paths.
     const distinct = Object.values(data.items).find((it) => it.prefab === 'courier' && !it.baseItem && it.apply.courierGroundDire && it.apply.courierGroundDire !== it.apply.courierGround)!
     const distinctPlan = planPack([courierConfig(distinct.id, distinct.name)], data, archive)

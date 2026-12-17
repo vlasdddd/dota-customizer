@@ -458,7 +458,7 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
           skippedSelections.push(selection.itemId)
           continue
         }
-        const ev = evaluateCategoryItemSupport(archive, config.category, item, data.unitModels)
+        const ev = evaluateCategoryItemSupport(archive, config.category, item, data.unitModels, Object.values(data.items))
         if (ev.operations.length > 0) operations.push(...ev.operations)
         if (ev.level === 'none') {
           warnings.push(`${item.name}: ${ev.notes[0] || 'установка недоступна'}`)
