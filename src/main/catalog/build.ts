@@ -248,6 +248,7 @@ function extractApply(raw: KVObject): ItemApplySource {
   const activities: string[] = []
   const entitySwaps: EntitySwap[] = []
   const pathSwaps: ParticleSwap[] = []
+  const formSwaps: ParticleSwap[] = []
   const snapshots: ParticleSwap[] = []
   const bodygroups: BodygroupRule[] = []
   const additionalModels: string[] = []
@@ -373,8 +374,11 @@ function extractApply(raw: KVObject): ItemApplySource {
           } else {
             unsupported.push(type)
           }
-        } else if (type === 'model' || type === 'hero_model_change') {
+        } else if (type === 'model') {
           if (/\.vmdl$/i.test(asset) && /\.vmdl$/i.test(modifier)) pathSwaps.push({ from: asset, to: modifier })
+          else unsupported.push(type)
+        } else if (type === 'hero_model_change') {
+          if (/\.vmdl$/i.test(asset) && /\.vmdl$/i.test(modifier)) formSwaps.push({ from: asset, to: modifier })
           else unsupported.push(type)
         } else if (type === 'npc_material_override') {
           if (/\.vmat$/i.test(asset) && /\.vmat$/i.test(modifier)) pathSwaps.push({ from: asset, to: modifier })
@@ -431,6 +435,7 @@ function extractApply(raw: KVObject): ItemApplySource {
     summon,
     entitySwaps,
     pathSwaps,
+    formSwaps,
     snapshots,
     particles,
     particleCombined,
@@ -937,6 +942,8 @@ export interface SupportOperation {
   stripCloth?: boolean
   /** перенумеровать последовательности модели под стоковую модель-цель (например, тело Io) */
   renumberSequences?: boolean
+  /** вписать в rest-позу скелета позу первого кадра idle-анимации для костей, которых нет в теле героя */
+  bakeIdlePose?: boolean
 }
 
 export interface SupportEvaluation {
@@ -1049,7 +1056,12 @@ export function evaluateHeroItemSupport(
       if (slotOp) slotOp.hideModel = true
     } else {
       const op = addOp(slot.defaultModel, apply.model, 'model')
-      if (op) primaryOps.push(op)
+      if (op) {
+        // Модель с собственными idle-анимациями (например, плечи Wraithbinder с гарпиями):
+        // под стоковым путём её уникальные кости должны стоять в позе idle, а не в bind-позе.
+        if (compiledPathFor(apply.model) !== compiledPathFor(slot.defaultModel)) op.bakeIdlePose = true
+        primaryOps.push(op)
+      }
     }
   } else if (apply.model && (base === 'hero_base' || base === 'persona_selector')) {
     // У слота нет собственной стоковой модели (база/персона): модель предмета заменяет модель героя.
@@ -1123,12 +1135,23 @@ export function evaluateHeroItemSupport(
     else target = resolveUnitModelFromMap(unitModels, swap.asset)
     if (target) {
       const op = addOp(target, swap.model, 'model')
-      if (op && (swap.asset === hero.key || compiledPathFor(target) === compiledPathFor(hero.model))) primaryOps.push(op)
+      if (op) {
+        // Модель героя/призыва/юнита получает номера последовательностей из стоковой модели на сервере.
+        if (op.target !== op.source) op.renumberSequences = true
+        if (swap.asset === hero.key || compiledPathFor(target) === compiledPathFor(hero.model)) primaryOps.push(op)
+      }
     } else missing++
   }
 
   // 5. Прямые файловые замены моделей и материалов из visuals.
   for (const swap of apply.pathSwaps) addOp(swap.from, swap.to, 'model')
+
+  // 5a. Смена формы героя (hero_model_change): голем Undying, демон Terrorblade, дракон Dragon Knight.
+  // Форму, как и тело героя, анимирует сервер по номерам стоковой модели, поэтому перенумеровываем.
+  for (const swap of apply.formSwaps || []) {
+    const op = addOp(swap.from, swap.to, 'model')
+    if (op && op.target !== op.source) op.renumberSequences = true
+  }
 
   // 5a. Снимки частиц (particle_snapshot): компилированный .vsnap_c предмета под стоковый путь.
   for (const swap of apply.snapshots) addOp(swap.from, swap.to, 'snapshot')
@@ -1226,8 +1249,11 @@ export function evaluateHeroItemSupport(
       operations.push(made)
       return made
     }
+    // Предмет без слота с собственной моделью (голем, дракон, демон): его эффекты идут на модель
+    // формы, которую он заменяет, а не на тело героя.
+    const ownModelOp = itemOp ?? operations.find((op) => op.kind === 'model' && op.target !== heroModelTarget)
     for (const created of apply.particleCreate) {
-      let host: SupportOperation | null = itemOp
+      let host: SupportOperation | null = ownModelOp ?? null
       const asset = created.asset.replace(/\\/g, '/').trim()
       if (asset) {
         const assetNoC = asset.replace(/\.vmdl$/i, '').replace(/_c$/i, '').toLowerCase()
@@ -1237,19 +1263,19 @@ export function evaluateHeroItemSupport(
           : undefined
         if (modelMatch) host = modelMatch
         else if (asset.toLowerCase() === heroKeyLc || assetNoC === heroModelNoC || asset.toLowerCase().startsWith('npc_dota_hero_')) {
-          host = ensureHeroHost() ?? itemOp
+          host = ensureHeroHost() ?? ownModelOp ?? null
         } else if (/^models\//i.test(asset)) {
           // Модель другого предмета/арканы: если она участвует в этой же установке — на неё,
           // иначе на тело героя (у него есть нужные кости и крепления).
-          host = heroOp ?? itemOp
+          host = heroOp ?? ownModelOp ?? null
         } else if (/^particles\//i.test(asset)) {
-          host = itemOp
+          host = ownModelOp ?? null
         } else {
           host = null
         }
       }
       // Предмет без собственной модели (например, только ambient-эффект): вешаем эффект на тело героя.
-      if (!host && !asset) host = ensureHeroHost()
+      if (!host && !asset) host = ownModelOp ?? ensureHeroHost()
       if (host) host.injectParticles = [...new Set([...(host.injectParticles || []), created.path])]
     }
   }
@@ -1320,6 +1346,7 @@ export function evaluateCategoryItemSupport(
     else missing++
   }
   for (const swap of apply.pathSwaps) addOp(swap.from, swap.to, 'model')
+  for (const swap of apply.formSwaps || []) addOp(swap.from, swap.to, 'model')
   for (const swap of apply.snapshots) addOp(swap.from, swap.to, 'snapshot')
   const swaps = attackOnly ? apply.particles.filter((p) => ATTACK_FX_RE.test(`${p.from} ${p.to}`)) : apply.particles
   for (const swap of swaps) addOp(swap.from, swap.to, 'particle')

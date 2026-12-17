@@ -13,6 +13,7 @@ import { mergedModel } from '../game/model-merge'
 import { withBodygroups, withoutMeshes } from '../game/model-bodygroups'
 import { withoutCloth } from '../game/model-cloth'
 import { withSkin } from '../game/model-skin'
+import { bakeIdlePose } from '../game/model-idle-pose'
 import { numberedAs, withMotionOf } from '../game/model-sequences'
 import { compiledPathFor } from '../catalog/build'
 import { asModel } from '../game/model-anim'
@@ -668,12 +669,16 @@ export class PackInstaller {
           stripCloth: boolean
           /** Number the model's sequences as the stock model at this path (Io's arcana body). */
           renumberSequences: boolean
+          /** Bake the first idle frame into the rest pose of the item's bones absent from the hero body. */
+          bakeIdlePose: boolean
+          /** Stock path of the hero body the model is combined with in the game. */
+          bakeHostTarget: string | null
         }
         const planned = new Map<string, PlannedEntry>()
         const ensurePlanned = (target: string, source: string, kind: PlannedEntry['kind']): PlannedEntry => {
           const existing = planned.get(target)
           if (existing) return existing
-          const made: PlannedEntry = { source, kind, inject: [], children: [], strip: [], attachCopies: [], needsSurface: false, mergeModels: [], skin: 0, bodygroups: new Map(), hideModel: false, stripCloth: false, renumberSequences: false }
+          const made: PlannedEntry = { source, kind, inject: [], children: [], strip: [], attachCopies: [], needsSurface: false, mergeModels: [], skin: 0, bodygroups: new Map(), hideModel: false, stripCloth: false, renumberSequences: false, bakeIdlePose: false, bakeHostTarget: null }
           planned.set(target, made)
           return made
         }
@@ -706,6 +711,12 @@ export class PackInstaller {
           if (file.hideModel) entry.hideModel = true
           if (file.stripCloth) entry.stripCloth = true
           if (file.renumberSequences) entry.renumberSequences = true
+          if (file.bakeIdlePose) {
+            entry.bakeIdlePose = true
+            const cfg = planConfigById.get(file.configId)
+            const hero = cfg?.category === 'heroes' ? data.heroes[cfg.targetId] : null
+            if (hero) entry.bakeHostTarget = compiledPathFor(hero.model)
+          }
         }
         const factsCache = new Map<string, ParticleFacts>()
         const snapshotBonesCache = new Map<string, string[]>()
@@ -849,6 +860,15 @@ export class PackInstaller {
         for (const [target, entry] of planned) {
           let bytes = archive.read(entry.source)
           if (!bytes) throw new Error(`Не удалось прочитать ресурс ${entry.source}`)
+          if (entry.kind === 'model' && entry.bakeIdlePose && entry.bakeHostTarget && entry.source !== target) {
+            // Item models with their own idle clip (Wraithbinder's gargoyles, costume tentacles):
+            // the game no longer plays that clip for a model under a stock item path, so the unique
+            // bones rest in the idle clip's first-frame pose instead of the authored bind pose.
+            if (entry.bakeHostTarget !== target) {
+              const heroSource = planned.get(entry.bakeHostTarget)?.source ?? entry.bakeHostTarget
+              try { bytes = bakeIdlePose(bytes, bonesOf(heroSource)) } catch { /* skeleton this cannot read stays as it is */ }
+            }
+          }
           if (entry.kind === 'model' && entry.skin > 0) {
             try {
               bytes = withSkin(bytes, entry.skin) ?? bytes
@@ -859,6 +879,11 @@ export class PackInstaller {
             for (const mergeSource of donors) {
               let donor = archive.read(mergeSource)
               if (!donor) throw new Error(`Не удалось прочитать модель для объединения ${mergeSource}`)
+              if (entry.kind === 'model') {
+                // A merged donor (second wearable, or a slot with no stock path) also loses its
+                // own clips: pose its bones absent from the host by its idle first frame.
+                try { donor = bakeIdlePose(donor, modelBoneNames(bytes)) } catch { /* as it is */ }
+              }
               if (entry.skin > 0) {
                 try { donor = withSkin(donor, entry.skin) ?? donor } catch { /* без набора материалов — как есть */ }
               }

@@ -38,6 +38,8 @@ export interface PlannedFile {
   stripCloth?: boolean
   /** перенумеровать последовательности под стоковую модель-цель (тело Io) */
   renumberSequences?: boolean
+  /** вписать idle-позу первого кадра в rest-скелет уникальных костей модели предмета */
+  bakeIdlePose?: boolean
 }
 
 /** Применяет правила bodygroup_visibility к операциям, записывающим нужную модель. */
@@ -318,6 +320,7 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
       if (from.hideModel) into.hideModel = true
       if (from.stripCloth) into.stripCloth = true
       if (from.renumberSequences) into.renumberSequences = true
+      if (from.bakeIdlePose) into.bakeIdlePose = true
     }
     const uniqueOperations = new Map<string, SupportOperation>()
     for (const op of operations) {
@@ -361,6 +364,8 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         if (op.hideModel) existing.hideModel = true
         if (op.stripCloth) existing.stripCloth = true
         if (op.renumberSequences) existing.renumberSequences = true
+        if (op.bakeIdlePose) existing.bakeIdlePose = true
+        else delete existing.bakeIdlePose
       } else if (existingSelfCopy && opSelfCopy) {
         absorb(existing, op)
         if (op.skin && op.skin > 0 && !(existing.skin && existing.skin > 0)) existing.skin = op.skin
@@ -424,6 +429,7 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         if (op.hideModel) existing.hideModel = true
         if (op.stripCloth) existing.stripCloth = true
         if (op.renumberSequences) existing.renumberSequences = true
+        if (op.bakeIdlePose) existing.bakeIdlePose = true
         continue
       }
       const file: PlannedFile = {
@@ -439,7 +445,8 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         ...(op.bodygroups?.length ? { bodygroups: [...op.bodygroups] } : {}),
         ...(op.hideModel ? { hideModel: true } : {}),
         ...(op.stripCloth ? { stripCloth: true } : {}),
-        ...(op.renumberSequences ? { renumberSequences: true } : {})
+        ...(op.renumberSequences ? { renumberSequences: true } : {}),
+        ...(op.bakeIdlePose ? { bakeIdlePose: true } : {})
       }
       seen.set(op.target, file)
       files.push(file)

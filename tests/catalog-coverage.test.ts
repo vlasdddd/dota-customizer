@@ -8,6 +8,7 @@ import type { CatalogData } from '../src/main/catalog/types'
 import { readKv3, numberOf } from '../src/main/game/kv3'
 import { resourceBlock } from '../src/main/game/resource'
 import { planPack } from '../src/main/pack/planner'
+import { mergedModel } from '../src/main/game/model-merge'
 import type { PackConfig } from '../src/shared/types'
 
 const STOCK = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\dota 2 beta\\game\\dota\\pak01_dir.vpk'
@@ -193,5 +194,109 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     const snap = sword.files.find((f) => f.target === 'particles/models/heroes/kunkka/kunkka_sword_default.vsnap_c')
     expect(snap?.kind).toBe('snapshot')
     expect(snap?.source).toBe('particles/models/items/kunkka/sword_admirableadmiral/sword_admirableadmiral.vsnap_c')
+  })
+
+  function setConfig(targetId: string, title: string, sels: Array<[string, string, string]>): PackConfig {
+    return {
+      id: `cfg:heroes:${targetId}`, category: 'heroes', targetId, title, subtitle: '', imageUrl: '', createdAt: 1, updatedAt: 1,
+      selections: sels.map(([slot, itemId, itemName]) => ({ slot, itemId, itemName, imageUrl: '' }))
+    }
+  }
+
+  it('Dark Willow Fairy Godmummer: весь сет из сокровищницы ставится, плащ получает idle-позу, тело — skin 2', () => {
+    expect(data.heroes.dark_willow.slots.find((s) => s.id === 'costume')?.itemIds).toEqual(['17684'])
+    const plan = planPack([setConfig('dark_willow', 'Dark Willow', [
+      ['armor', '34392', 'Fairy Godmummer - Armor'],
+      ['head', '34393', 'Fairy Godmummer - Head'],
+      ['offhand_weapon', '36267', 'Fairy Godmummer - Offhand'],
+      ['belt', '36268', 'Fairy Godmummer - Belt'],
+      ['back', '36269', 'Fairy Godmummer - Back']
+    ])], data, archive)
+    expect(plan.errors).toEqual([])
+    expect(plan.plans[0].status).toBe('ready')
+    expect(plan.files).toHaveLength(6)
+    expect(plan.files.find((f) => f.target === 'models/heroes/dark_willow/dark_willow_head.vmdl_c')?.source)
+      .toBe('models/items/dark_willow/dark_willow_dark_carnival/dark_willow_dark_carnival_head.vmdl_c')
+    expect(plan.files.find((f) => f.target === 'models/heroes/dark_willow/dark_willow.vmdl_c')?.skin).toBe(2)
+    const wings = plan.files.find((f) => f.target === 'models/heroes/dark_willow/dark_willow_wings.vmdl_c')
+    expect(wings?.source).toBe('models/items/dark_willow/dark_willow_dark_carnival/dark_willow_dark_carnival_back.vmdl_c')
+    expect(wings?.bakeIdlePose).toBe(true)
+    expect(plan.files.find((f) => f.target === 'models/heroes/dark_willow/dark_willow_offhand.vmdl_c')?.bakeIdlePose).toBe(true)
+  })
+
+  it('Undying Direstone Desecration - Flesh Golem: ambient голема остаётся на модели голема, последовательности перенумерованы', () => {
+    const plan = planPack([heroConfig('undying', 'Undying', 'ability4', '32712', 'Direstone Desecration - Flesh Golem')], data, archive)
+    expect(plan.errors).toEqual([])
+    const golem = plan.files.find((f) => f.target === 'models/heroes/undying/undying_flesh_golem.vmdl_c')
+    expect(golem).toBeDefined()
+    expect(golem?.renumberSequences).toBe(true)
+    expect(golem?.injectParticles).toContain('particles/econ/items/undying/direstones_corruption/direstones_corruption_golem_ambient.vpcf')
+    expect(plan.files.some((f) => f.target === 'models/heroes/undying/undying.vmdl_c')).toBe(false)
+  })
+
+  it('Undying Court Fester: все части сета и голем ставятся; голем перенумеровывает последовательности под стокового', () => {
+    const plan = planPack([setConfig('undying', 'Undying', [
+      ['armor', '36087', 'Court Fester - Armor'],
+      ['arms', '36088', 'Court Fester - Arms'],
+      ['head', '36089', 'Court Fester - Head'],
+      ['ability4', '36090', 'Court Fester - Golem']
+    ])], data, archive)
+    expect(plan.errors).toEqual([])
+    expect(plan.plans[0].status).toBe('ready')
+    expect(plan.files.map((f) => f.target).sort()).toEqual([
+      'models/heroes/undying/mesh/undying_arm.vmdl_c',
+      'models/heroes/undying/undying_armor.vmdl_c',
+      'models/heroes/undying/undying_flesh_golem.vmdl_c',
+      'models/heroes/undying/undying_helmet.vmdl_c'
+    ])
+    const golem = plan.files.find((f) => f.target === 'models/heroes/undying/undying_flesh_golem.vmdl_c')
+    expect(golem?.renumberSequences).toBe(true)
+    expect(golem?.source).toBe('models/items/undying/flesh_golem/undying_dark_carnival_flesh_golem/undying_dark_carnival_fleshgolem.vmdl_c')
+  })
+
+  it('Jakiro Tines of the Pyrexae: головы и хвост вливаются в тело героя, крылья заменяют стоковые', () => {
+    const plan = planPack([setConfig('jakiro', 'Jakiro', [
+      ['head', '28973', 'Tines of the Pyrexae - Ice Head'],
+      ['body_head', '28974', 'Tines of the Pyrexae - Fire Head'],
+      ['back', '28972', 'Tines of the Pyrexae - Back'],
+      ['tail', '28971', 'Tines of the Pyrexae - Tail']
+    ])], data, archive)
+    expect(plan.errors).toEqual([])
+    expect(plan.plans[0].status).toBe('ready')
+    const body = plan.files.find((f) => f.target === 'models/heroes/jakiro/jakiro.vmdl_c')
+    expect(body?.source).toBe('models/heroes/jakiro/jakiro.vmdl_c')
+    expect(body?.mergeModels).toEqual([
+      'models/items/jakiro/jakiro_singer_of_ice_and_fire_head/jakiro_singer_of_ice_and_fire_head.vmdl_c',
+      'models/items/jakiro/jakiro_singer_of_ice_and_fire_body_head/jakiro_singer_of_ice_and_fire_body_head.vmdl_c',
+      'models/items/jakiro/jakiro_singer_of_ice_and_fire_tail/jakiro_singer_of_ice_and_fire_tail.vmdl_c'
+    ])
+    expect(plan.files.find((f) => f.target === 'models/heroes/jakiro/jakiro_wings.vmdl_c')?.source)
+      .toBe('models/items/jakiro/jakiro_singer_of_ice_and_fire_back/jakiro_singer_of_ice_and_fire_back.vmdl_c')
+    let merged = body!.source ? archive.read(body!.source)! : null
+    expect(merged).not.toBeNull()
+    for (const donor of body!.mergeModels!) merged = mergedModel(merged!, archive.read(donor)!)!
+    const ctrl = readKv3(resourceBlock(merged!, 'CTRL').data)
+    const meshes = ctrl.root.kind === 'object' ? ctrl.root.members.get('embedded_meshes') : undefined
+    expect(meshes?.kind === 'array' ? meshes.items.length : 0).toBe(8)
+  })
+
+  it('Arc Warden Wraithbinder: плечо получает idle-позу гарпий и ambient-эффект', () => {
+    const plan = planPack([heroConfig('arc_warden', 'Arc Warden', 'shoulder', '13535', 'Wraithbinder')], data, archive)
+    expect(plan.errors).toEqual([])
+    const shoulder = plan.files.find((f) => f.target === 'models/heroes/arc_warden/arc_warden_shoulder.vmdl_c')
+    expect(shoulder?.source).toBe('models/items/arc_warden/aw_ti9_immortal_shoulders/aw_ti9_immortal_shoulders.vmdl_c')
+    expect(shoulder?.bakeIdlePose).toBe(true)
+    expect(shoulder?.injectParticles).toContain('particles/econ/items/arc_warden/arc_warden_ti9_immortal/arc_warden_ti9_immortal_ambient.vpcf')
+  })
+
+  it('призывы (Forge Spirits) перенумеровывают последовательности под стоковую модель юнита', () => {
+    const plan = planPack([heroConfig('invoker', 'Invoker', 'summon', '6199', 'Arsenal Forge')], data, archive)
+    expect(plan.errors).toEqual([])
+    const forgePath = data.unitModels['npc_dota_invoker_forged_spirit']
+    const target = archive.read(forgePath.replace(/\.vmdl$/i, '.vmdl_c'))
+    expect(target, forgePath).not.toBeNull()
+    const forge = plan.files.find((f) => f.target === forgePath.replace(/\.vmdl$/i, '.vmdl_c'))
+    expect(forge, JSON.stringify(plan.files.map((f) => f.target))).toBeDefined()
+    expect(forge?.renumberSequences).toBe(true)
   })
 })

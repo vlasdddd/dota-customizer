@@ -1,6 +1,6 @@
 import type { Attr, CategoryId, CategoryMeta } from '../../shared/types'
 
-export const CATALOG_SCHEMA_VERSION = 11
+export const CATALOG_SCHEMA_VERSION = 12
 
 export interface ParticleSwap {
   /** исходный (стоковый) путь .vpcf из items_game */
@@ -39,8 +39,10 @@ export interface ItemApplySource {
   summon: SummonSwap | null
   /** замены сущностей: entity_model, entity_clientside_model (герои, варды, постройки, крипы, Рошан...) */
   entitySwaps: EntitySwap[]
-  /** прямые файловые замены путь→путь: model, hero_model_change, npc_material_override */
+  /** прямые файловые замены путь→путь: model, npc_material_override */
   pathSwaps: ParticleSwap[]
+  /** замены модели-формы героя (hero_model_change): стоковая форма (голем, демон, дракон) → модель предмета */
+  formSwaps: ParticleSwap[]
   /** замены снимков частиц particle_snapshot: файл .vsnap предмета ставится под стоковый путь */
   snapshots: ParticleSwap[]
   particles: ParticleSwap[]
