@@ -580,6 +580,19 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
       .toBe(distinct.apply.courierGroundDire!.toLowerCase().replace(/\.vmdl$/, '.vmdl_c'))
     expect(distinctPlan.files.find((f) => f.target === 'models/props_gameplay/donkey.vmdl_c')?.source)
       .toBe(distinct.apply.courierGround!.toLowerCase().replace(/\.vmdl$/, '.vmdl_c'))
+    const sharedTeamPath = Object.values(data.items)
+      .filter((it) => it.prefab === 'courier')
+      .flatMap((it) => it.apply.courierModelPaths || [])
+      .find((model, _index, all) => all.some((other) =>
+        other.path.toLowerCase() === model.path.toLowerCase()
+        && other.kind === model.kind
+        && other.dire !== model.dire
+      ))
+    expect(sharedTeamPath).toBeDefined()
+    const sharedTarget = sharedTeamPath!.path.toLowerCase().replace(/\.vmdl$/, '.vmdl_c')
+    const sharedSource = sharedTeamPath!.kind === 'ground' ? distinct.apply.courierGround : distinct.apply.courierFlying
+    expect(distinctPlan.files.find((f) => f.target === sharedTarget)?.source)
+      .toBe(sharedSource!.toLowerCase().replace(/\.vmdl$/, '.vmdl_c'))
     // Skin couriers carry their material set.
     const golden = data.items['10096']!
     expect(golden.apply.skin).toBeGreaterThan(0)

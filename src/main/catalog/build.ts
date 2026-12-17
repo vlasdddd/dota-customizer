@@ -1379,7 +1379,19 @@ export function evaluateCategoryItemSupport(
     const targets = new Map<string, keyof typeof sources>()
     const addTarget = (raw: string | null | undefined, kind: keyof typeof sources) => {
       const target = compiledPathFor(raw || '')
-      if (target && archive.has(target) && !targets.has(target)) targets.set(target, kind)
+      if (!target || !archive.has(target)) return
+      const current = targets.get(target)
+      if (!current) {
+        targets.set(target, kind)
+        return
+      }
+      // Some item entries name the same model for Radiant and Dire. There is only one file path
+      // to replace, so prefer the shared/Radiant model even if the Dire modifier appeared first.
+      // This matches the item's actual shared path instead of letting KV1 modifier ordering select
+      // an unrelated Dire-only donor.
+      const currentKind = current.startsWith('ground') ? 'ground' : 'flying'
+      const nextKind = kind.startsWith('ground') ? 'ground' : 'flying'
+      if (currentKind === nextKind && current.endsWith('Dire') && !kind.endsWith('Dire')) targets.set(target, kind)
     }
     addTarget(COURIER_STOCK_GROUND, 'ground')
     addTarget(COURIER_STOCK_GROUND_DIRE, 'groundDire')
