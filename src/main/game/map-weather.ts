@@ -116,7 +116,8 @@ export function applyWeatherToEntityLump(
   file: Buffer,
   particle: string,
   profiles: Map<string, WeatherProfile>,
-  fallbackType: number | null
+  fallbackType: number | null,
+  weatherTypeId: number | null = null
 ): { data: Buffer; zones: number } {
   const block = resourceBlock(file, 'DATA')
   const kv = readKv3(block.data)
@@ -144,11 +145,20 @@ export function applyWeatherToEntityLump(
   let zones = 0
   for (const entity of entityList.items) {
     const values = valuesOf(entity)
-    if (!values || !isLightinfo(values) || (weatherType(kv, values) !== 0 && weatherType(kv, values) !== -1) || values.kind !== 'object') continue
-    const profile = profiles.get(zoneOf(values))
-    if (profile?.values.kind === 'object') {
-      for (const [key, node] of profile.values.members) {
-        if (!OWN_FIELDS.has(key)) values.members.set(key, detached(profile.kv, node))
+    if (!values || !isLightinfo(values) || values.kind !== 'object') continue
+    const type = weatherType(kv, values)
+    const everyday = type === 0 || type === -1
+    // The everyday zone draws the weather without a weather item equipped; the selected
+    // weather's own zone is the one active when that weather is selected, so it gets the
+    // effect too (e.g. in local training/demo modes).
+    const selectedWeatherZone = weatherTypeId !== null && type === weatherTypeId
+    if (!everyday && !selectedWeatherZone) continue
+    if (everyday) {
+      const profile = profiles.get(zoneOf(values))
+      if (profile?.values.kind === 'object') {
+        for (const [key, node] of profile.values.members) {
+          if (!OWN_FIELDS.has(key)) values.members.set(key, detached(profile.kv, node))
+        }
       }
     }
     values.members.set('weather_effect', { kind: 'string', value: particle, flag: 0 })

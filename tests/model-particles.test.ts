@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { keyValueParticles, keyValuesWithMoreParticles, keyValuesWithParticles } from '../src/main/game/model-particles'
-import { withCombineModelsLine, withRingLine } from '../src/main/pack/installer'
+import { withCombineModelsLine, withRingLine, withWeatherLine } from '../src/main/pack/installer'
 
 describe('particle_cfg_list для эффектов предметов', () => {
   it('добавляет список частиц в пустые key values модели', () => {
@@ -34,6 +34,18 @@ describe('строка кольца эмблемы в autoexec.cfg', () => {
     const user = 'r_draw_selected_ring 1\n'
     expect(withRingLine(user, true)).toBe(user)
     expect(withRingLine(user, false)).toBe(user)
+  })
+})
+
+describe('строка погоды в autoexec.cfg', () => {
+  it('не трогает чужой cl_weather при удалении нашей строки', () => {
+    const user = 'cl_weather 1\n'
+    const withWeather = withWeatherLine(user, 2)
+    expect(withWeather).toContain('cl_weather 1')
+    expect(withWeather).toContain('cl_weather 2')
+    expect(withWeatherLine(withWeather, 2)).toBe(withWeather)
+    expect(withWeatherLine(withWeather, null)).toBe(user)
+    expect(withWeatherLine(user, null)).toBe(user)
   })
 })
 

@@ -112,6 +112,38 @@ describe.skipIf(!fs.existsSync(STOCK))('анимация надетых пред
     const agr = readKv3(resourceBlock(merged, 'AGRP').data)
     expect(list(get(get(agr.root, 'm_decodeKey'), 'm_boneArray')).length).toBe(names.length)
     expect(num(agr, get(get(agr.root, 'm_decodeKey'), 'm_nChannelElements'))).toBe(343)
+    // Added bones keep the compiler's valid skeleton encoding: DATA scale 1 (not zero), channel
+    // elements numbered contiguously per channel, canonical masks and matching segment masks.
+    const dataKv = readKv3(resourceBlock(merged, 'DATA').data)
+    const dataNames = list(get(get(dataKv.root, 'm_modelSkeleton'), 'm_boneName')).map(text)
+    const dataScales = list(get(get(dataKv.root, 'm_modelSkeleton'), 'm_boneScaleParent')).map((x) => num(dataKv, x))
+    const firstAdded = dataNames.indexOf('gun_barrel_center_JNT')
+    expect(firstAdded).toBeGreaterThanOrEqual(52)
+    expect(dataScales.slice(firstAdded).every((s) => s === 1)).toBe(true)
+    const idToMask = new Map<number, number>()
+    let nextId = 0
+    for (const channel of list(get(get(agr.root, 'm_decodeKey'), 'm_dataChannelArray'))) {
+      const names = list(get(channel, 'm_szElementNameArray')).map(text)
+      const indices = list(get(channel, 'm_nElementIndexArray')).map((x) => num(agr, x))
+      const masks = list(get(channel, 'm_nElementMaskArray')).map((x) => num(agr, x) >>> 0)
+      expect(indices).toEqual(names.map((_, i) => nextId + i))
+      for (let i = 0; i < names.length; i++) {
+        const want = (1 << Math.floor((i * 32) / names.length)) >>> 0
+        expect(masks[i]).toBe(want)
+        idToMask.set(indices[i], want)
+      }
+      nextId += names.length
+    }
+    expect(nextId).toBe(343)
+    const animKv = readKv3(resourceBlock(merged, 'ANIM').data)
+    for (const segment of list(get(animKv.root, 'm_segmentArray'))) {
+      const container = get(segment, 'm_container')
+      if (container?.kind !== 'blob' || container.data.length < 8) continue
+      const count = container.data.readUInt16LE(4)
+      let mask = 0
+      for (let i = 0; i < count; i++) mask = (mask | (idToMask.get(container.data.readUInt16LE(8 + i * 2)) ?? 0)) >>> 0
+      expect(num(animKv, get(segment, 'm_nLocalElementMasks')) >>> 0).toBe(mask)
+    }
     // Rest pose of an added bone is the item's idle-frame pose (same as the baked wearable copy).
     const bakedBack = bakeIdlePose(back, modelBoneNames(hero))
     expect(agrpBonePos(merged, 'rocket_base_JNT')).toEqual(agrpBonePos(bakedBack, 'rocket_base_JNT'))

@@ -479,6 +479,7 @@ async function run() {
     checkVpk.close()
     const sandboxAutoexecAfterInstall = fs.existsSync(sandboxAutoexecPath) ? fs.readFileSync(sandboxAutoexecPath, 'utf8') : ''
     assert(sandboxAutoexecAfterInstall.includes('r_draw_selected_ring 1'), 'autoexec.cfg enables r_draw_selected_ring 1 so the emblem ring is drawn')
+    assert(sandboxAutoexecAfterInstall.includes('cl_weather 2'), 'autoexec.cfg forces the selected Weather Rain (cl_weather 2) for training/demo modes')
     assert(sandboxAutoexecAfterInstall.includes('// user setting'), 'autoexec.cfg keeps user lines')
     assert(!/^\s*dota_combine_models\s+"?0"?\s*$/m.test(sandboxAutoexecAfterInstall), 'install removes old dota_combine_models 0 line so the game model combiner keeps item cloth working')
     assert(!sandboxAutoexecAfterInstall.includes('не объединять модели предметов'), 'install removes the old Dota Customizer combine comment')
@@ -590,6 +591,7 @@ async function run() {
     log('boot.vcfg: original AudioLanguage restored')
     const sandboxAutoexecAfterRestore = fs.existsSync(sandboxAutoexecPath) ? fs.readFileSync(sandboxAutoexecPath, 'utf8') : ''
     assert(!sandboxAutoexecAfterRestore.includes('r_draw_selected_ring 1'), 'restore removes r_draw_selected_ring 1 from autoexec.cfg')
+    assert(!sandboxAutoexecAfterRestore.includes('cl_weather 2'), 'restore removes cl_weather 2 from autoexec.cfg')
     assert(!/^\s*dota_combine_models\s+"?0"?\s*$/m.test(sandboxAutoexecAfterRestore), 'restore removes dota_combine_models 0 from autoexec.cfg')
     log('autoexec.cfg: emblem ring line removed on restore, old model-combine line stays gone')
     await dialog().getByRole('button', { name: 'Готово', exact: true }).click()

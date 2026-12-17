@@ -48,6 +48,17 @@ const get = (n: Kv3Node | undefined, key: string): Kv3Node | undefined => (n?.ki
 const list = (n: Kv3Node | undefined): Kv3Node[] => (n?.kind === 'array' ? n.items : [])
 const text = (n: Kv3Node | undefined): string => (n?.kind === 'string' ? n.value : '')
 const num = (kv: Kv3Block, n: Kv3Node | undefined): number => (n?.kind === 'number' ? numberOf(kv, n) : 0)
+/** A number node's value, including one just made by numberLike (whose value is in raw bytes). */
+function numValue(kv: Kv3Block, n: Kv3Node | undefined): number {
+  if (n?.kind !== 'number') return 0
+  if (n.raw && n.raw.length) {
+    if (n.raw.length === 1) return n.raw.readUInt8(0)
+    if (n.raw.length === 2) return n.raw.readUInt16LE(0)
+    if (n.raw.length === 4) return n.raw.readUInt32LE(0)
+    if (n.raw.length === 8) return Number(n.raw.readBigUInt64LE(0))
+  }
+  return numberOf(kv, n)
+}
 const floats = (kv: Kv3Block, n: Kv3Node | undefined, count: number, fallback: number[]): number[] => {
   const values = list(n).map((x) => (x.kind === 'number' ? numberOf(kv, x) : NaN))
   return values.length === count && values.every(Number.isFinite) ? values : fallback
@@ -242,11 +253,58 @@ function appendDataSkeleton(
     positions.items.push(moved(pos, positions.items[0], bone.pos))
     rotations.items.push(moved(rot, rotations.items[0], bone.rot))
     if (scales) {
-      const donorScale = dScales?.items[donorAt]
+      const donorScale = dScales && donorAt < dScales.items.length ? dScales.items[donorAt] : undefined
       const like = (donorScale?.kind === 'number' ? donorScale : scales.items[0]?.kind === 'number' ? scales.items[0] : undefined) as Num | undefined
       scales.items.push(numberLike(like, bone.scale))
     }
   }
+}
+
+/**
+ * Recomputes every AGRP channel element mask the way Valve's compiler lays them out
+ * (`1 << floor(i * 32 / count)` for element i of a channel) and rewrites each ANIM segment's
+ * `m_nLocalElementMasks` to the OR of its element masks. Returns element id -> mask.
+ */
+function canonicalizeElementMasks(agrKv: Kv3Block, animKv: Kv3Block): Map<number, number> {
+  const idToMask = new Map<number, number>()
+  const decodeKey = get(agrKv.root, 'm_decodeKey')
+  // canonicalizeChannels numbered the elements contiguously in this same channel order
+  let nextId = 0
+  for (const channel of list(get(decodeKey, 'm_dataChannelArray'))) {
+    if (channel.kind !== 'object') continue
+    const names = list(get(channel, 'm_szElementNameArray'))
+    const indices = get(channel, 'm_nElementIndexArray')
+    const masks = get(channel, 'm_nElementMaskArray')
+    if (indices?.kind !== 'array' || masks?.kind !== 'array') continue
+    const n = names.length
+    if (n === 0) continue
+    const last = masks.items[masks.items.length - 1]
+    const like = last?.kind === 'number' ? last as Num : undefined
+    while (masks.items.length < n) masks.items.push(numberLike(like, 0))
+    if (masks.items.length > n) masks.items.length = n
+    for (let i = 0; i < n; i++) {
+      const want = (1 << Math.floor((i * 32) / n)) >>> 0
+      const existing = masks.items[i]
+      masks.items[i] = numberLike(existing?.kind === 'number' ? existing as Num : like, want)
+      idToMask.set(nextId++, want)
+    }
+  }
+  for (const segment of list(get(animKv.root, 'm_segmentArray'))) {
+    if (segment.kind !== 'object') continue
+    const container = get(segment, 'm_container')
+    if (container?.kind !== 'blob' || container.data.length < 8) continue
+    const data = container.data
+    const count = data.readUInt16LE(4)
+    if (8 + count * 2 > data.length) continue
+    let mask = 0
+    for (let i = 0; i < count; i++) {
+      const id = data.readUInt16LE(8 + i * 2)
+      mask = (mask | (idToMask.get(id) ?? 0)) >>> 0
+    }
+    const old = segment.members.get('m_nLocalElementMasks')
+    segment.members.set('m_nLocalElementMasks', numberLike(old?.kind === 'number' ? old as Num : undefined, mask))
+  }
+  return idToMask
 }
 
 function appendAgrp(
@@ -256,7 +314,8 @@ function appendAgrp(
   donorBones: Obj[],
   donorNames: Map<string, number>,
   added: Array<{ name: string; parentName: string | null; donorIndex: number }>,
-  hostChannels: HostChannels
+  hostChannels: HostChannels,
+  animKv: Kv3Block
 ): AddedBone[] {
   const key = get(agrKv.root, 'm_decodeKey')
   const dkey = get(donorAgrKv.root, 'm_decodeKey')
@@ -264,19 +323,16 @@ function appendAgrp(
   const dbones = get(dkey, 'm_boneArray') as Arr
   const channelElements = num(agrKv, get(key, 'm_nChannelElements'))
   let nextElement = channelElements
-  const result: AddedBone[] = []
   const kindOrder: BoneKind[] = ['position', 'rotation', 'scale']
-  const channelSlice: Record<BoneKind, Array<{ bone: string; id: number; mask: number }>> = { position: [], rotation: [], scale: [] }
-  const maskCounters: Record<BoneKind, number> = {
-    position: list(get(hostChannels.channels.position, 'm_nElementIndexArray')).length,
-    rotation: list(get(hostChannels.channels.rotation, 'm_nElementIndexArray')).length,
-    scale: list(get(hostChannels.channels.scale, 'm_nElementIndexArray')).length
-  }
+  const firstNewIndex = bones.items.length
+  const hostTemplate = bones.items[0]?.kind === 'object' ? bones.items[0] as Obj : null
+  const hostScaleLike = hostTemplate ? get(hostTemplate, 'm_scale') : undefined
 
+  // Each bone's AGRP rest transform joins the host skeleton; missing optional fields get the
+  // defaults the compiled host carries (scale 1), so the engine never sees a zero-scale bone.
   for (const bone of added) {
     const donorIndex = donorNames.get(bone.name.toLowerCase()) ?? bone.donorIndex
     const donorNode = dbones.items[donorIndex]
-    const hostIdx = bones.items.length
     if (donorNode?.kind === 'object') {
       const copied = detached(donorAgrKv, donorNode) as Obj
       const parentNode = copied.members.get('m_parent')
@@ -286,6 +342,9 @@ function appendAgrp(
         if (at !== undefined) parentIndex = at
       }
       copied.members.set('m_parent', numberLike(parentNode?.kind === 'number' ? parentNode : undefined, parentIndex))
+      if (!copied.members.has('m_scale')) {
+        copied.members.set('m_scale', numberLike(hostScaleLike?.kind === 'number' ? hostScaleLike as Num : undefined, 1))
+      }
       bones.items.push(copied)
     } else {
       bones.items.push({
@@ -295,20 +354,33 @@ function appendAgrp(
           ['m_parent', numberLike(undefined, -1)],
           ['m_pos', { kind: 'array', items: [0, 0, 0].map((v) => numberLike(undefined, v)) }],
           ['m_quat', { kind: 'array', items: [0, 0, 0, 1].map((v) => numberLike(undefined, v)) }],
-          ['m_scale', numberLike(undefined, 1)]
+          ['m_scale', numberLike(hostScaleLike?.kind === 'number' ? hostScaleLike as Num : undefined, 1)],
+          ['m_qAlignment', { kind: 'array', items: [0, 0, 0, 0].map((v) => numberLike(undefined, v)) }],
+          ['m_flags', numberLike(undefined, 64)]
         ])
       })
     }
-    const elements = {} as AddedBone['elements']
-    for (const kind of kindOrder) {
-      const bit = maskCounters[kind] & 31
-      maskCounters[kind]++
-      const id = nextElement++
-      const mask = (1 << bit) >>> 0
-      channelSlice[kind].push({ bone: bone.name, id, mask })
-      elements[kind] = { id, mask }
+  }
+
+  const result: AddedBone[] = added.map((bone, i) => ({
+    name: bone.name,
+    agrIndex: firstNewIndex + i,
+    dataIndex: 0,
+    elements: {
+      position: { id: 0, mask: 0 },
+      rotation: { id: 0, mask: 0 },
+      scale: { id: 0, mask: 0 }
     }
-    result.push({ name: bone.name, agrIndex: hostIdx, dataIndex: 0, elements })
+  }))
+
+  // Channel elements are numbered in compiler order: all Position elements, then Angle, then Scale.
+  const channelSlice: Record<BoneKind, Array<{ boneIndex: number; bone: string; id: number }>> = { position: [], rotation: [], scale: [] }
+  for (const kind of kindOrder) {
+    for (let i = 0; i < added.length; i++) {
+      const id = nextElement++
+      channelSlice[kind].push({ boneIndex: i, bone: added[i].name, id })
+      result[i].elements[kind].id = id
+    }
   }
 
   for (const kind of kindOrder) {
@@ -316,21 +388,69 @@ function appendAgrp(
     const names = get(channel, 'm_szElementNameArray') as Arr
     const indices = get(channel, 'm_nElementIndexArray') as Arr
     const masks = get(channel, 'm_nElementMaskArray') as Arr
-    const likeName = names.items[0]
     const likeIndex = indices.items[indices.items.length - 1]
     const likeMask = masks.items[masks.items.length - 1]
     for (const entry of channelSlice[kind]) {
       names.items.push({ kind: 'string', value: entry.bone })
-      indices.items.push(numberLike(likeIndex?.kind === 'number' ? likeIndex : undefined, entry.id))
-      masks.items.push(numberLike(likeMask?.kind === 'number' ? likeMask : undefined, entry.mask))
+      indices.items.push(numberLike(likeIndex?.kind === 'number' ? likeIndex as Num : undefined, entry.id))
+      masks.items.push(numberLike(likeMask?.kind === 'number' ? likeMask as Num : undefined, 0))
     }
   }
   const total = nextElement
   const countNode = get(key, 'm_nChannelElements')
   if (countNode?.kind === 'number') {
-    if (!setNumber(agrKv, countNode, total)) key instanceof Object && (key as Obj).members.set('m_nChannelElements', numberLike(countNode, total))
+    if (!setNumber(agrKv, countNode, total)) (key as Obj).members.set('m_nChannelElements', numberLike(countNode, total))
   }
+
   return result
+}
+
+/**
+ * Numbers every channel element contiguously in compiler order (all Position elements, then
+ * Angle, then Scale, then morphs), moves every segment's element id list to the new numbers,
+ * and recomputes the channel masks and every segment's local mask.
+ */
+function canonicalizeChannels(agrKv: Kv3Block, animKv: Kv3Block): void {
+  const decodeKey = get(agrKv.root, 'm_decodeKey')
+  const idToNew = new Map<number, number>()
+  let next = 0
+  for (const channel of list(get(decodeKey, 'm_dataChannelArray'))) {
+    if (channel.kind !== 'object') continue
+    const indices = get(channel, 'm_nElementIndexArray')
+    if (indices?.kind !== 'array') continue
+    for (let i = 0; i < indices.items.length; i++) {
+      const node = indices.items[i]
+      if (node?.kind !== 'number') continue
+      const old = numValue(agrKv, node) & 0xffff
+      const id = next++
+      idToNew.set(old, id)
+      indices.items[i] = numberLike(node, id)
+    }
+  }
+  const countNode = get(decodeKey, 'm_nChannelElements')
+  if (countNode?.kind === 'number') {
+    if (!setNumber(agrKv, countNode, next)) (decodeKey as Obj).members.set('m_nChannelElements', numberLike(countNode, next))
+  }
+  for (const segment of list(get(animKv.root, 'm_segmentArray'))) {
+    if (segment.kind !== 'object') continue
+    const container = get(segment, 'm_container')
+    if (container?.kind !== 'blob' || container.data.length < 8) continue
+    const data = Buffer.from(container.data)
+    const count = data.readUInt16LE(4)
+    if (8 + count * 2 > data.length) continue
+    for (let i = 0; i < count; i++) {
+      const at = 8 + i * 2
+      const old = data.readUInt16LE(at)
+      const mapped = idToNew.get(old)
+      if (mapped !== undefined) data.writeUInt16LE(mapped, at)
+    }
+    segment.members.set('m_container', {
+      kind: 'blob',
+      data,
+      ...(container.flag !== undefined ? { flag: container.flag } : {})
+    })
+  }
+  canonicalizeElementMasks(agrKv, animKv)
 }
 
 /** Which host bones were added and their element IDs; also wires host DATA skeleton rows. */
@@ -340,7 +460,8 @@ function addDonorSkeleton(
   agrKv: Kv3Block,
   donor: Buffer,
   donorDataKv: Kv3Block,
-  donorAgrKv: Kv3Block
+  donorAgrKv: Kv3Block,
+  animKv: Kv3Block
 ): AddedBone[] {
   const hostKey = get(agrKv.root, 'm_decodeKey')
   const hostBones = list(get(hostKey, 'm_boneArray')).filter((b): b is Obj => b.kind === 'object')
@@ -388,7 +509,8 @@ function addDonorSkeleton(
     const dSkeleton = get(donorData, 'm_modelSkeleton')
     const pos = floats(donorDataKv, list(get(dSkeleton, 'm_bonePosParent'))[dAt ?? -1], 3, floats(donorAgrKv, get(donorBones[at], 'm_pos'), 3, [0, 0, 0]))
     const rot = floats(donorDataKv, list(get(dSkeleton, 'm_boneRotParent'))[dAt ?? -1], 4, floats(donorAgrKv, get(donorBones[at], 'm_quat'), 4, [0, 0, 0, 1]))
-    const scale = dAt !== undefined ? num(donorDataKv, list(get(dSkeleton, 'm_boneScaleParent'))[dAt]) : 1
+    const donorScales = list(get(dSkeleton, 'm_boneScaleParent'))
+    const scale = dAt !== undefined && dAt < donorScales.length ? num(donorDataKv, donorScales[dAt]) : 1
     return {
       name,
       parentName,
@@ -431,7 +553,7 @@ function addDonorSkeleton(
     donorDataNames,
     pending
   )
-  const added = appendAgrp(agrKv, donorAgrKv, hostBoneNames, donorBones, donorNames, pending, containerChannels)
+  const added = appendAgrp(agrKv, donorAgrKv, hostBoneNames, donorBones, donorNames, pending, containerChannels, animKv)
   added.forEach((bone, i) => {
     bone.dataIndex = pending[i].dataIndex
     bone.agrIndex = pending[i].agrIndex
@@ -1211,7 +1333,7 @@ export function withWearableAnimations(host: Buffer, donors: Buffer[]): Buffer {
         const donorBoneChannels = boneChannels(donorAgrKv)
         if (!donorTracksAnimate(donorSet, hostSet, donorBoneChannels.entries, uniqueBones)) continue
 
-        const added = addDonorSkeleton(out, dataKv, agrKv, donor, donorDataKv, donorAgrKv)
+        const added = addDonorSkeleton(out, dataKv, agrKv, donor, donorDataKv, donorAgrKv, hostSet.kv)
         if (added.length === 0) continue
         const addedByBone = new Map<string, AddedBone>()
         for (const bone of added) addedByBone.set(bone.name.toLowerCase(), bone)
@@ -1248,6 +1370,7 @@ export function withWearableAnimations(host: Buffer, donors: Buffer[]): Buffer {
             (hostSet.kv.root as Obj).members.set('m_nMaxUniqueFrameIndex', numberLike(maxNode, nextUnique.value))
           }
         }
+        canonicalizeChannels(agrKv, hostSet.kv)
         out = resourceBlock(out, 'ANIM').replace(writeKv3(hostSet.kv))
         out = resourceBlock(out, 'AGRP').replace(writeKv3(agrKv))
         out = resourceBlock(out, 'DATA').replace(writeKv3(dataKv))

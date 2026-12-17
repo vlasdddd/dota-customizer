@@ -147,6 +147,30 @@ export function withRingLine(text: string, on: boolean): string {
   return kept.length ? kept.join(eol) + eol : ''
 }
 
+const WEATHER_MARK = '// Dota Customizer: погода из установленной Dota 2 (cl_weather)'
+
+/**
+ * Adds/removes our marked cl_weather line in autoexec.cfg. Dota's local training/demo modes
+ * otherwise ignore the map's weather override; cl_weather selects the same weather enum as the
+ * map's weather_type (1 snow, 2 rain, ...). User lines, including a user's own cl_weather, stay.
+ */
+export function withWeatherLine(text: string, weatherType: number | null): string {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  const lines = text.split(/\r?\n/)
+  const kept: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() === WEATHER_MARK) {
+      if (/^\s*cl_weather\s+\d+\s*$/i.test(lines[i + 1] ?? '')) i++
+      continue
+    }
+    kept.push(lines[i])
+  }
+  while (kept.length && kept[kept.length - 1].trim() === '') kept.pop()
+  const value = weatherType && Number.isFinite(weatherType) && weatherType > 0 ? Math.trunc(weatherType) : null
+  if (value !== null) kept.push(WEATHER_MARK, `cl_weather ${value}`)
+  return kept.length ? kept.join(eol) + eol : ''
+}
+
 /**
  * Убирает/добавляет нашу пару строк dota_combine_models 0 в autoexec.cfg.
  * Сейчас установка всегда вызывает on=false: отключение объединения моделей ломало ткань
@@ -246,7 +270,8 @@ export function buildTerrainVpk(
         data = renamed(data, (s) => movedTerrainPath(s, word))
       }
       if (weatherParticle && entry.path.toLowerCase().endsWith('.vents_c')) {
-        const applied = applyWeatherToEntityLump(data, weatherParticle, profiles, fallbackType)
+        const weatherTypeId = WEATHER_TYPE_BY_PARTICLE.get(weatherParticle) ?? null
+        const applied = applyWeatherToEntityLump(data, weatherParticle, profiles, fallbackType, weatherTypeId)
         data = applied.data
         weatherZones += applied.zones
       }
@@ -659,12 +684,22 @@ export class PackInstaller {
     const autoexecBefore = fs.existsSync(autoexecPath) ? fs.readFileSync(autoexecPath, 'utf8') : null
     const autoexecBeforeText = autoexecBefore ?? ''
     const ringOn = plan.emblemParticles.length > 0
-    const autoexecWithRing = withRingLine(autoexecBeforeText, ringOn)
+    const weatherTypeId = plan.weatherParticle ? WEATHER_TYPE_BY_PARTICLE.get(plan.weatherParticle) ?? null : null
+    const autoexecWithWeather = withWeatherLine(autoexecBeforeText, weatherTypeId)
+    const autoexecWithRing = withRingLine(autoexecWithWeather, ringOn)
     const autoexecWanted = withCombineModelsLine(autoexecWithRing, false)
     const autoexecAfter = autoexecWanted === autoexecBeforeText ? null : autoexecWanted
     const needsAutoexec = autoexecAfter !== null
     if (needsAutoexec) {
-      if (autoexecWithRing !== autoexecBeforeText) {
+      if (autoexecWithWeather !== autoexecBeforeText) {
+        step(
+          'weather', 'Погода в autoexec.cfg', 'ok',
+          weatherTypeId
+            ? `В autoexec.cfg добавлена строка cl_weather ${weatherTypeId} — погода будет видна и в тренировке/деморежиме`
+            : 'Наша строка cl_weather удалена из autoexec.cfg — погода больше не выбрана'
+        )
+      }
+      if (autoexecWithRing !== autoexecWithWeather) {
         step(
           'ring',
           'Эмблема на кольце героя',
@@ -1374,7 +1409,7 @@ export class PackInstaller {
     if (autoCfg?.changed && path.basename(autoCfg.path).toLowerCase() === 'autoexec.cfg' && isInside(gameRoot, autoCfg.path)) {
       try {
         const currentText = fs.existsSync(autoCfg.path) ? fs.readFileSync(autoCfg.path, 'utf8') : ''
-        const cleaned = withCombineModelsLine(withRingLine(currentText, false), false)
+        const cleaned = withWeatherLine(withCombineModelsLine(withRingLine(currentText, false), false), null)
         if (cleaned !== currentText) {
           if (cleaned === '' && !autoCfg.existedBefore) {
             if (fs.existsSync(autoCfg.path)) fs.unlinkSync(autoCfg.path)

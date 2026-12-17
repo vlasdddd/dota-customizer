@@ -93,8 +93,9 @@ describe.skipIf(!fs.existsSync(STOCK))('Категория погоды из р�
     try {
       const effects = weatherEffects(map)
       const selected = effects.filter((e) => e.effect === rain.apply.weatherParticle)
-      expect(selected.length).toBeGreaterThanOrEqual(4)
+      expect(selected.length).toBeGreaterThanOrEqual(8)
       expect(selected.some((e) => e.type === 0)).toBe(true)
+      expect(selected.some((e) => e.type === 2)).toBe(true)
       expect(map.has('maps/dota.gnv')).toBe(true)
       expect(map.has('maps/dota.vhcg')).toBe(true)
     } finally {
