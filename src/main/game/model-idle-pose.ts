@@ -10,10 +10,11 @@
  * reads as the harpies floating forward of the shoulders.
  *
  * So the unique bones of such a model get the local transforms of the idle sequence's first frame
- * as their rest pose. Skinning keeps the original inverse bind matrices: the game drives shared
- * bones from the hero, while every extra bone now rests exactly where the item's own idle clip
- * would put it on its first frame. If the game does play the item's clip, the clip still overrides
- * these rest transforms as before.
+ * as their rest pose in both DATA (the model skeleton) and AGRP (the animation skeleton, whose
+ * rest pose the game uses for bones that no playing animation keys). Skinning keeps the original
+ * inverse bind matrices: the game drives shared bones from the hero, while every extra bone now
+ * rests exactly where the item's own idle clip would put it on its first frame. If the game does
+ * play the item's clip, the clip still overrides these rest transforms as before.
  *
  * Animation decoding adapted from Dota 2 Mod Manager (GPL-3.0-or-later), src/render3d-animation.ts.
  */
@@ -328,7 +329,7 @@ export function bakeIdlePose(model: Buffer, hostBones: ReadonlySet<string>): Buf
     pose.bones.forEach((b, i) => {
       if (b.name) poseByName.set(b.name.toLowerCase(), { rest: b, stand: pose.stands[i] })
     })
-    const changedBones: Array<{ index: number; stand: Stand }> = []
+    const changedBones: Array<{ index: number; name: string; stand: Stand }> = []
     for (const [nameLower, { rest, stand }] of poseByName) {
       if (hostBones.has(nameLower)) continue
       const index = byName.get(nameLower)
@@ -344,7 +345,7 @@ export function bakeIdlePose(model: Buffer, hostBones: ReadonlySet<string>): Buf
       if (!samePos(restPos, rest.position) || !sameRot(restRot, rest.rotation)) continue
       const newScale = stand.scale
       if (samePos(restPos, stand.position) && sameRot(restRot, stand.rotation) && Math.abs(newScale - 1) <= 0.001) continue
-      changedBones.push({ index, stand })
+      changedBones.push({ index, name: nameLower, stand })
     }
     if (changedBones.length === 0) return model
     for (const { index, stand } of changedBones) {
@@ -358,7 +359,43 @@ export function bakeIdlePose(model: Buffer, hostBones: ReadonlySet<string>): Buf
         if (!setNumber(data, node, stand.scale)) scaleList.items[index] = floatNode(5, stand.scale)
       }
     }
-    const out = resourceBlock(model, 'DATA').replace(writeKv3(data))
+    let out = resourceBlock(model, 'DATA').replace(writeKv3(data))
+    // The animation system keeps its own rest pose in AGRP (`m_decodeKey.m_boneArray`). The game
+    // renders the bones a hero's animation does not key from there, so DATA alone leaves the item
+    // in its bind pose in game. Move the same bones in AGRP's rest pose as well.
+    try {
+      if (resourceBlocks(out).some((b) => b.name === 'AGRP')) {
+        const agrp = readKv3(resourceBlock(out, 'AGRP').data)
+        const decode = get(agrp.root, 'm_decodeKey')
+        const bones = list(get(decode, 'm_boneArray'))
+        const changed = new Map(changedBones.map((b) => [b.name, b.stand]))
+        let touched = false
+        for (const bone of bones) {
+          if (bone.kind !== 'object') continue
+          const name = text(get(bone, 'm_name')).toLowerCase()
+          const stand = changed.get(name)
+          if (!stand) continue
+          const posNode = get(bone, 'm_pos')
+          const rotNode = get(bone, 'm_quat')
+          if (posNode?.kind === 'array') {
+            for (let i = 0; i < 3; i++) setArrayFloat(agrp, posNode, i, stand.position[i], 5)
+            touched = true
+          }
+          if (rotNode?.kind === 'array') {
+            const quat = normalizeQuat(stand.rotation)
+            for (let i = 0; i < 4; i++) setArrayFloat(agrp, rotNode, i, quat[i], 5)
+            touched = true
+          }
+          const scaleNode = get(bone, 'm_scale')
+          if (scaleNode?.kind === 'number' && !setNumber(agrp, scaleNode, stand.scale)) {
+            bone.members.set('m_scale', floatNode(5, stand.scale))
+          }
+        }
+        if (touched) out = resourceBlock(out, 'AGRP').replace(writeKv3(agrp))
+      }
+    } catch {
+      // AGRP missing or not KV3: the baked DATA block still stands.
+    }
     return out
   } catch {
     return model

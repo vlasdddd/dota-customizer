@@ -28,27 +28,49 @@ function joined(a: number[], b: number[]) {
   }
   return o
 }
-/** World positions of the model's DATA skeleton rest pose, by lowercase bone name. */
-function restWorld(model: Buffer): Map<string, number[]> {
-  const data = readKv3(resourceBlock(model, 'DATA').data)
-  const sk: any = data.root.kind === 'object' ? data.root.members.get('m_modelSkeleton') : undefined
-  const g = (k: string) => (sk?.kind === 'object' ? sk.members.get(k)?.items || [] : [])
-  const names = g('m_boneName')
-  const parents = g('m_nParent')
-  const pos = g('m_bonePosParent')
-  const rot = g('m_boneRotParent')
-  const num = (n: any) => numberOf(data, n) ?? 0
-  const world: number[][] = []
-  for (let i = 0; i < names.length; i++) {
-    const p = parents[i] ? num(parents[i]) : -1
-    const local = rows((pos[i]?.items || []).map(num), (rot[i]?.items || []).map(num))
-    world[i] = p >= 0 && world[p] ? joined(world[p], local) : local
-  }
+/** World positions of the model's rest pose, by lowercase bone name. `block` is DATA or AGRP. */
+function restWorld(model: Buffer, block: 'DATA' | 'AGRP' = 'DATA'): Map<string, number[]> {
+  const kv = readKv3(resourceBlock(model, block).data)
+  const num = (n: any) => numberOf(kv, n) ?? 0
   const out = new Map<string, number[]>()
-  names.forEach((n: any, i: number) => out.set(String(n.value).toLowerCase(), [world[i][3], world[i][7], world[i][11]]))
+  if (kv.root.kind !== 'object') return out
+  if (block === 'DATA') {
+    const sk = kv.root.members.get('m_modelSkeleton')
+    if (sk?.kind !== 'object') return out
+    const g = (k: string) => (sk.members.get(k)?.kind === 'array' ? (sk.members.get(k) as { items: any[] }).items : [])
+    const names = g('m_boneName')
+    const parents = g('m_nParent')
+    const pos = g('m_bonePosParent')
+    const rot = g('m_boneRotParent')
+    const world: number[][] = []
+    for (let i = 0; i < names.length; i++) {
+      const p = parents[i] ? num(parents[i]) : -1
+      const local = rows((pos[i]?.items || []).map(num), (rot[i]?.items || []).map(num))
+      world[i] = p >= 0 && world[p] ? joined(world[p], local) : local
+    }
+    names.forEach((n: any, i: number) => out.set(String(n.value).toLowerCase(), [world[i][3], world[i][7], world[i][11]]))
+    return out
+  }
+  const decode = kv.root.members.get('m_decodeKey')
+  const bones = decode?.kind === 'object' ? decode.members.get('m_boneArray') : undefined
+  if (bones?.kind !== 'array') return out
+  const world: number[][] = []
+  for (let i = 0; i < bones.items.length; i++) {
+    const b = bones.items[i]
+    if (b.kind !== 'object') continue
+    const parentNode = b.members.get('m_parent')
+    const p = parentNode ? num(parentNode) : -1
+    const posNode = b.members.get('m_pos')
+    const rotNode = b.members.get('m_quat')
+    const pos = posNode?.kind === 'array' ? posNode.items.map(num) : [0, 0, 0]
+    const rot = rotNode?.kind === 'array' ? rotNode.items.map(num) : [0, 0, 0, 1]
+    const local = rows(pos, rot)
+    world[i] = p >= 0 && world[p] ? joined(world[p], local) : local
+    const nameNode = b.members.get('m_name')
+    if (nameNode?.kind === 'string') out.set(nameNode.value.toLowerCase(), [world[i][3], world[i][7], world[i][11]])
+  }
   return out
 }
-
 describe.skipIf(!fs.existsSync(STOCK))('поза idle в rest-скелете моделей предметов', () => {
   const archive = fs.existsSync(STOCK) ? new VpkArchive(STOCK) : null
   const read = (p: string) => archive!.read(p)!
@@ -76,6 +98,18 @@ describe.skipIf(!fs.existsSync(STOCK))('поза idle в rest-скелете м�
       expect(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), bone).toBeLessThan(0.05)
     }
     expect(shared).toBeGreaterThan(0)
+    // Игровые анимации не ключуют кости гарпий, и игра берёт их rest-позу из AGRP.
+    const agrpBefore = restWorld(item, 'AGRP')
+    const agrpAfter = restWorld(baked, 'AGRP')
+    expect(agrpBefore.get('bip002_pelvis')![0]).toBeGreaterThan(25)
+    expect(agrpAfter.get('bip002_pelvis')![0]).toBeCloseTo(-11.5, 1)
+    expect(agrpAfter.get('bip002_pelvis')![2]).toBeCloseTo(153.9, 0)
+    for (const bone of hostBones) {
+      const a = agrpBefore.get(bone)
+      const b = agrpAfter.get(bone)
+      if (!a || !b) continue
+      expect(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), bone).toBeLessThan(0.05)
+    }
     // Все блоки на месте, модель читается.
     expect(resourceBlocks(baked).map((b) => b.name)).toEqual(resourceBlocks(item).map((b) => b.name))
     expect(bakeIdlePose(baked, hostBones)).toBe(baked)
