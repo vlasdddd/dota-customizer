@@ -1334,7 +1334,7 @@ function appendAgrpBones(hostAgrKv: Kv3Block, donorAgrKv: Kv3Block, hostBoneName
     if (donorNode?.kind !== 'object') continue
     const copied = detached(donorAgrKv, donorNode) as Obj
     const parentNode = copied.members.get('m_parent')
-    const donorParent = parentNode?.kind === 'number' ? Math.trunc(num(donorAgrKv, parentNode)) : -1
+    const donorParent = parentNode?.kind === 'number' ? Math.trunc(numValue(donorAgrKv, parentNode)) : -1
     const parentName = donorParent >= 0 ? text(get(donorBones.items[donorParent], 'm_name')).toLowerCase() : ''
     const mappedParent = parentName ? hostNameToIndex.get(parentName) ?? -1 : -1
     copied.members.set('m_parent', numberLike(parentNode?.kind === 'number' ? parentNode : undefined, mappedParent))

@@ -54,8 +54,21 @@ describe.skipIf(!fs.existsSync(STOCK))('кости анимированных п
     expect(resourceBlock(merged, 'ANIM').data.equals(resourceBlock(hero, 'ANIM').data)).toBe(true)
     const agr = readKv3(resourceBlock(merged, 'AGRP').data)
     const decodeKey = get(agr.root, 'm_decodeKey')
-    expect(list(get(decodeKey, 'm_boneArray')).length).toBe(104)
+    const agrpBones = list(get(decodeKey, 'm_boneArray'))
+    expect(agrpBones.length).toBe(104)
     expect(num(agr, get(decodeKey, 'm_nChannelElements'))).toBe(343)
+    const agrpParent = (boneName: string): string => {
+      const names = agrpBones.map((b) => text(get(b, 'm_name')))
+      const at = names.findIndex((n) => n.toLowerCase() === boneName.toLowerCase())
+      expect(at, `AGRP bone ${boneName}`).toBeGreaterThanOrEqual(0)
+      const parent = num(agr, get(agrpBones[at], 'm_parent'))
+      return parent >= 0 ? names[parent] : ''
+    }
+    // Parent bones are resolved by name through the donor's real hierarchy (not by a stale index).
+    expect(agrpParent('rocket_base_JNT').toLowerCase()).toBe('spine_1')
+    expect(agrpParent('cape_R_01_JNT').toLowerCase()).toBe('spine_2')
+    expect(agrpParent('caoe_L_01_JNT').toLowerCase()).toBe('spine_2')
+    expect(agrpParent('gun_barrel_center_JNT').toLowerCase()).toBe('weaponroot_0')
     // Added bones inherit the item's idle-frame rest pose, never zero scale.
     const hostBones = modelBoneNames(hero)
     const bakedBack = bakeIdlePose(back, hostBones)
@@ -78,8 +91,17 @@ describe.skipIf(!fs.existsSync(STOCK))('кости анимированных п
     const bakedItem = bakeIdlePose(item, modelBoneNames(hero))
     expect(dataBoneRest(merged, 'bip002_pelvis').pos).toEqual(dataBoneRest(bakedItem, 'bip002_pelvis').pos)
     const agr = readKv3(resourceBlock(merged, 'AGRP').data)
-    const agrpNames = list(get(get(agr.root, 'm_decodeKey'), 'm_boneArray')).map((b) => text(get(b, 'm_name')))
+    const agrpBones = list(get(get(agr.root, 'm_decodeKey'), 'm_boneArray'))
+    const agrpNames = agrpBones.map((b) => text(get(b, 'm_name')))
     expect(agrpNames).toEqual(expect.arrayContaining(names))
+    const agrpParent = (boneName: string): string => {
+      const at = agrpNames.findIndex((n) => n.toLowerCase() === boneName.toLowerCase())
+      expect(at, `AGRP bone ${boneName}`).toBeGreaterThanOrEqual(0)
+      const parent = num(agr, get(agrpBones[at], 'm_parent'))
+      return parent >= 0 ? agrpNames[parent] : ''
+    }
+    expect(agrpParent('bip002_pelvis').toLowerCase()).toBe('bip002')
+    expect(agrpParent('bip003_pelvis').toLowerCase()).toBe('bip003')
   }, 60000)
 
   it('Earthshaker Deep Magma Totem: кости тотема попадают в DATA и AGRP без правки ANIM тела', () => {

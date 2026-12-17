@@ -328,9 +328,12 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     const arcana = planPack([heroConfig('wisp', 'Io', 'head', '9235', 'Benevolent Companion')], data, archive)
     expect(arcana.errors).toEqual([])
     expect(arcana.files.find((f) => f.target === 'models/heroes/wisp/wisp.vmdl_c')?.source).toBe('models/items/io/io_ti7/io_ti7.vmdl_c')
+    expect(arcana.files.find((f) => f.target === 'models/heroes/wisp/wisp.vmdl_c')?.injectParticles).toBeUndefined()
     expect(arcana.files.find((f) => f.target === 'models/items/io/io_ti7/io_ti7.vmdl_c')).toBeUndefined()
     expect(arcana.files.find((f) => f.target === 'models/items/io/io_calavera/io_calavera.vmdl_c')).toBeUndefined()
     expect(arcana.files.find((f) => f.target === 'models/items/io/dark_carnival_io/dark_carnival_io.vmdl_c')).toBeUndefined()
+    // Shared Io particle files are not overridden: equipping another Io skin keeps its particles.
+    expect(arcana.files.some((f) => f.kind === 'particle' && f.target.includes('/wisp_'))).toBe(false)
 
     const altar = planPack([heroConfig('wisp', 'Io', 'head', '23768', 'Altar Ball')], data, archive)
     expect(altar.errors).toEqual([])
@@ -383,8 +386,10 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     const plan = planPack([heroConfig('sniper', 'Sniper', 'back', '14972', 'Pack of the Ardalan Interdictor')], data, archive)
     expect(plan.errors).toEqual([])
     expect(plan.plans[0].status).toBe('ready')
+    // Animated wearables are now baked into static host-bone meshes at their stock slot path;
+    // the hero body itself stays stock (no overlay animation tracks / extra bones added).
     const body = plan.files.find((f) => f.target === 'models/heroes/sniper/sniper.vmdl_c')
-    expect(body?.overlayAnimations).toEqual(['models/items/sniper/scifi_sniper_test_back/scifi_sniper_test_back.vmdl_c'])
+    expect(body?.overlayAnimations).toBeUndefined()
     expect(body?.stripActivities).toEqual(['back'])
     const back = plan.files.find((f) => f.target === 'models/heroes/sniper/cape.vmdl_c')
     expect(back?.source).toBe('models/items/sniper/scifi_sniper_test_back/scifi_sniper_test_back.vmdl_c')
@@ -393,8 +398,10 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     const gunPlan = planPack([heroConfig('sniper', 'Sniper', 'weapon', '14971', 'Weapon of the Ardalan Interdictor')], data, archive)
     expect(gunPlan.errors).toEqual([])
     const gunBody = gunPlan.files.find((f) => f.target === 'models/heroes/sniper/sniper.vmdl_c')
-    expect(gunBody?.overlayAnimations).toEqual(['models/items/sniper/scifi_sniper_test_gun/scifi_sniper_test_gun.vmdl_c'])
+    expect(gunBody?.overlayAnimations).toBeUndefined()
     expect(gunBody?.stripActivities).toEqual(['gun'])
+    const gun = gunPlan.files.find((f) => f.target === 'models/heroes/sniper/weapon.vmdl_c')
+    expect(gun?.bakeIdlePose).toBe(true)
   })
 
   it('Предметы без activity: собственные анимации уникальных костей переносятся в тело героя', () => {

@@ -14,7 +14,9 @@ import { withBodygroups, withoutMeshes } from '../game/model-bodygroups'
 import { withoutCloth } from '../game/model-cloth'
 import { withSkin } from '../game/model-skin'
 import { bakeIdlePose } from '../game/model-idle-pose'
+import { staticWearableForHost } from '../game/model-static-wearable'
 import { withWearableSkeletons } from '../game/model-wearable-animation'
+import { alignIoBodyToStock } from '../game/model-root-shift'
 import { displacedSequenceNames, numberedAs, withMotionOf } from '../game/model-sequences'
 import { compiledPathFor } from '../catalog/build'
 import { asModel } from '../game/model-anim'
@@ -955,12 +957,20 @@ export class PackInstaller {
           let bytes = archive.read(entry.source)
           if (!bytes) throw new Error(`Не удалось прочитать ресурс ${entry.source}`)
           if (entry.kind === 'model' && entry.bakeIdlePose && entry.bakeHostTarget && entry.source !== target) {
-            // Item models with their own idle clip (Wraithbinder's gargoyles, costume tentacles):
-            // the game no longer plays that clip for a model under a stock item path, so the unique
-            // bones rest in the idle clip's first-frame pose instead of the authored bind pose.
+            // Item models under a stock wearable path are combined with the hero body: bake the
+            // item's idle pose into the vertices and bind it to the hero's own bones as a static
+            // mesh, exactly like the stock static wearables the combiner expects.
             if (entry.bakeHostTarget !== target) {
               const heroSource = planned.get(entry.bakeHostTarget)?.source ?? entry.bakeHostTarget
-              try { bytes = bakeIdlePose(bytes, bonesOf(heroSource)) } catch { /* skeleton this cannot read stays as it is */ }
+              try { bytes = staticWearableForHost(bytes, modelBytes(heroSource)) } catch { /* keep the model as it is */ }
+            }
+          }
+          if (entry.kind === 'model' && target === 'models/heroes/wisp/wisp.vmdl_c'
+            && entry.source === 'models/items/io/io_ti7/io_ti7.vmdl_c') {
+            // Put the full-body arcana where the stock Io core sits so other head skins cover it.
+            const stock = archive.read(target)
+            if (stock) {
+              try { bytes = alignIoBodyToStock(bytes, stock) } catch { /* keep the model as it is */ }
             }
           }
           if (entry.kind === 'model' && entry.skin > 0) {
@@ -969,9 +979,8 @@ export class PackInstaller {
             } catch { /* модель без читаемых наборов материалов остаётся как есть */ }
           }
           if (entry.kind === 'model' && entry.overlayAnimations.length > 0) {
-            // Animated wearables (Sniper's Ardalan pack/rifle, Full-Bore cloak, ...) under stock
-            // paths lose their own clips; copy their extra-bone tracks into the hero body model so
-            // the combined piece moves with the hero instead of resting on its idle pose.
+            // Older animated-wearable layouts that cannot be baked static yet keep the previous
+            // path: copy their extra bones/tracks into the hero body.
             const donors: Buffer[] = []
             for (const source of entry.overlayAnimations) {
               try {

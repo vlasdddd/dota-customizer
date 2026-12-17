@@ -2,6 +2,8 @@ import { CATEGORY_BY_ID } from '../../shared/categories'
 import type { CategoryId, PackConfig, SupportLevel } from '../../shared/types'
 import { baseSlotKey, compiledPathFor, evaluateCategoryItemSupport, evaluateHeroItemSupport, type SupportOperation } from '../catalog/build'
 import { hasAnimatedWearableTracks } from '../game/model-wearable-animation'
+import { staticWearableForHost } from '../game/model-static-wearable'
+import { resourceBlocks } from '../game/resource'
 import { dragsCloth } from '../game/model-cloth'
 import type { BodygroupRule, CatalogData } from '../catalog/types'
 import type { VpkArchive } from '../game/vpk'
@@ -170,7 +172,13 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
           skippedSelections.push(selection.itemId)
           continue
         }
-        const ev = evaluateHeroItemSupport(archive, hero, slot, item, data.unitModels)
+        // Io renders the hero body under every equipped head skin. A skin forced at the base
+        // body path must not also replace shared particle files, or it leaks arcana effects into
+        // the other skins; keep model/icon swaps only.
+        const evaluatedItem = hero.id === 'wisp'
+          ? { ...item, apply: { ...item.apply, particles: [], particleCombined: [], particleCreate: [], pathSwaps: [] } }
+          : item
+        const ev = evaluateHeroItemSupport(archive, hero, slot, evaluatedItem, data.unitModels)
         if (ev.operations.length > 0) baseOperations.push(...ev.operations)
         if (ev.level === 'none') {
           warnings.push(`${slot.label}: ${item.name} — ${ev.notes[0] || 'установка недоступна'}`)
@@ -279,10 +287,10 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
       }
 
 
-      // Animated wearables (Sniper's Ardalan pack and rifle, Full-Bore cloak, ...) carry clips for
-      // the extra bones they add. Under a stock wearable path their own clips do not play, so their
-      // bones and matching tracks are copied into the hero body model at install time. Only models
-      // this config actually installs are donors; the installer skips those whose bones never move.
+      // Animated wearables whose mesh can be baked into a static host-bone model (Sniper's
+      // Ardalan pack/rifle, Arc Warden's Wraithbinder, ...) need nothing added to the hero body.
+      // Layouts this installer cannot bake yet keep the older path: copy their extra bones and
+      // clips into the hero body as before.
       const installedWearableSources = new Set<string>()
       for (const op of baseOperations) {
         if (op.kind !== 'model' || op.hideModel) continue
@@ -313,7 +321,13 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
           if (hostModelBytes) {
             if (!animationCheck.has(path)) {
               const donorBytes = archive.read(path)
-              animationCheck.set(path, Boolean(donorBytes && hasAnimatedWearableTracks(hostModelBytes, donorBytes)))
+              let needsOverlay = Boolean(donorBytes && hasAnimatedWearableTracks(hostModelBytes, donorBytes))
+              if (needsOverlay && donorBytes) {
+                // A successful static bake strips AGRP; that model needs no hero-body overlay.
+                const converted = staticWearableForHost(donorBytes, hostModelBytes)
+                if (!resourceBlocks(converted).some((b) => b.name === 'AGRP')) needsOverlay = false
+              }
+              animationCheck.set(path, needsOverlay)
             }
             if (!animationCheck.get(path)) continue
           }
