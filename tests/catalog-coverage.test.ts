@@ -306,6 +306,34 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     expect(altar.files.find((f) => f.target === 'models/items/io/dark_carnival_io/dark_carnival_io.vmdl_c')?.source).toBe(invisible)
   })
 
+  it('слоты без стоковой модели (Morphling, Earthshaker): чужие предметы слота скрываются, выбранный остаётся', () => {
+    const invisible = 'models/development/invisiblebox.vmdl_c'
+    const morph = planPack([heroConfig('morphling', 'Morphling', 'head', '19164', 'Darktrench Stalker - Head')], data, archive)
+    expect(morph.errors).toEqual([])
+    const body = morph.files.find((f) => f.target === 'models/heroes/morphling/morphling.vmdl_c')
+    expect(body?.mergeModels).toContain('models/items/morphling/abyss_overlord_head/abyss_overlord_head.vmdl_c')
+    expect(morph.files.find((f) => f.target === 'models/items/morphling/crown_comets_tail.vmdl_c')?.source).toBe(invisible)
+    expect(morph.files.find((f) => f.target === 'models/items/morphling/abyss_overlord_head/abyss_overlord_head.vmdl_c' && f.source === invisible)).toBeUndefined()
+
+    const es = planPack([heroConfig('earthshaker', 'Earthshaker', 'head', '34382', 'Planetfall - Head')], data, archive)
+    expect(es.errors).toEqual([])
+    expect(es.files.find((f) => f.target === 'models/items/earthshaker/es_cosmic/es_cosmic_head.vmdl_c')?.source).toBe(invisible)
+  })
+
+  it('refit-модели других предметов (pathSwaps) получают idle-позу в rest-скелете', () => {
+    const drow = planPack([heroConfig('drow_ranger', 'Drow Ranger', 'hero_base', '19090', 'Dread Retribution')], data, archive)
+    expect(drow.errors).toEqual([])
+    const quiver = drow.files.find((f) => f.target === 'models/heroes/drow/drow_quiver.vmdl_c')
+    expect(quiver?.source).toContain('drow_quiver_refit')
+    expect(quiver?.bakeIdlePose).toBe(true)
+
+    const qop = planPack([heroConfig('queenofpain', 'Queen of Pain', 'back', '12930', 'Eminence of Ristul')], data, archive)
+    expect(qop.errors).toEqual([])
+    const shoulders = qop.files.find((f) => f.target === 'models/items/queenofpain/qop_2022_immortal/qop_2022_immortal.vmdl_c')
+    expect(shoulders?.source).toContain('qop_2022_immortal_arcana_refit')
+    expect(shoulders?.bakeIdlePose).toBe(true)
+  })
+
   it('призывы (Forge Spirits) перенумеровывают последовательности под стоковую модель юнита', () => {
     const plan = planPack([heroConfig('invoker', 'Invoker', 'summon', '6199', 'Arsenal Forge')], data, archive)
     expect(plan.errors).toEqual([])

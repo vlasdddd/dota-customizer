@@ -173,17 +173,38 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         }
       }
 
+      const heroBodyTarget = compiledPathFor(hero.model)
+      const invisible = compiledPathFor(INVISIBLE_BOX)
+      // Models that are merged into the hero body (slots with no stock model, and the rare
+      // special cape baked into its body) stay there regardless of what the player equips in
+      // Dota's loadout. Hide the other items of such a slot so the equipped one cannot overlay
+      // the merged copy and mix with it.
+      const hideModelAt = (target: string): void => {
+        if (!invisible || !archive.has(invisible) || !target || target === heroBodyTarget) return
+        const existing = baseOperations.find((op) => op.kind === 'model' && op.target === target)
+        if (existing) {
+          existing.source = invisible
+          delete existing.bakeIdlePose
+          delete existing.renumberSequences
+          delete existing.mergeModels
+          delete existing.skin
+          delete existing.stripCloth
+          delete existing.bodygroups
+          delete existing.hideModel
+          return
+        }
+        baseOperations.push({ target, source: invisible, kind: 'model' })
+      }
+
       // Io: every skin in the head slot is a whole-body model, and the game draws the equipped
       // head item model in addition to the hero body. Our selected skin is put under the hero body
       // path (wisp.vmdl), so another equipped Io skin would be drawn over it and mix. Hide the
       // other Io head models under Valve's invisible box so only the chosen skin shows.
-      if (hero.id === 'wisp') {
-        const bodyTarget = compiledPathFor(hero.model)
+      if (hero.id === 'wisp' && invisible && archive.has(invisible)) {
         const chosenModels = new Set(
-          baseOperations.filter((op) => op.kind === 'model' && op.target === bodyTarget && op.source !== op.target).map((op) => op.source)
+          baseOperations.filter((op) => op.kind === 'model' && op.target === heroBodyTarget && op.source !== op.target).map((op) => op.source)
         )
-        const invisible = compiledPathFor(INVISIBLE_BOX)
-        if (chosenModels.size > 0 && invisible && archive.has(invisible)) {
+        if (chosenModels.size > 0) {
           // An arcana's own model path can be named by its death particles (Io's shards), so keep
           // that one; other whole-body skins are hidden even when chosen because the game draws
           // the equipped item model in addition to the body we filled.
@@ -204,6 +225,61 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
             }
           }
         }
+      }
+
+      // Slots of the hero that combine a model with the hero body, and which catalog item models
+      // belong to each of them.
+      const standaloneSlot = (slotId: string): boolean =>
+        /^(hero_base|persona_selector|shapeshift|summon|ability|ambient_effects|voice|taunt|hero_effigy)/.test(slotId)
+      const wearablePaths = new Set<string>()
+      const modelSlots = new Map<string, string[]>()
+      for (const slot of hero.slots) {
+        if (standaloneSlot(slot.id)) continue
+        if (slot.defaultModel) wearablePaths.add(compiledPathFor(slot.defaultModel))
+        for (const id of slot.itemIds) {
+          const model = data.items[id]?.apply.model
+          if (!model) continue
+          const path = compiledPathFor(model)
+          if (!path) continue
+          wearablePaths.add(path)
+          const list = modelSlots.get(path) || []
+          if (!list.includes(slot.id)) list.push(slot.id)
+          modelSlots.set(path, list)
+        }
+      }
+      const selectedModels = new Set<string>()
+      for (const selection of config.selections) {
+        const model = data.items[selection.itemId]?.apply.model
+        if (model) selectedModels.add(compiledPathFor(model))
+      }
+      if (hero.id !== 'wisp' && invisible && archive.has(invisible)) {
+        const mergedSlots = new Set<string>()
+        for (const op of baseOperations) {
+          if (op.kind !== 'model' || op.target !== heroBodyTarget || !op.mergeModels?.length) continue
+          for (const merged of op.mergeModels) for (const slotId of modelSlots.get(merged) || []) mergedSlots.add(slotId)
+        }
+        for (const slotId of mergedSlots) {
+          const slot = hero.slots.find((s) => s.id === slotId)
+          if (!slot) continue
+          for (const id of slot.itemIds) {
+            const model = data.items[id]?.apply.model
+            if (!model) continue
+            const target = compiledPathFor(model)
+            if (!target || selectedModels.has(target) || !archive.has(target)) continue
+            hideModelAt(target)
+          }
+        }
+      }
+
+      // Item models written under a wearable's stock path are combined with the hero body, so
+      // their own idle clips are not played. Pose any extra bones they carry by that clip even
+      // for swapped/refit paths (the installer bakes relative to the body this config installs).
+      for (const op of baseOperations) {
+        if (op.kind !== 'model' || op.target === op.source || op.bakeIdlePose) continue
+        if (op.target === heroBodyTarget) continue
+        if (!wearablePaths.has(op.target)) continue
+        if (invisible && op.source === invisible) continue
+        op.bakeIdlePose = true
       }
 
       // Парные эффекты particle_combined: если в конфигурации есть предмет, который их
