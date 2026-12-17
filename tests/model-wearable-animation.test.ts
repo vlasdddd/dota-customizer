@@ -39,7 +39,7 @@ describe.skipIf(!fs.existsSync(STOCK))('кости анимированных п
   const BACK = 'models/items/sniper/scifi_sniper_test_back/scifi_sniper_test_back.vmdl_c'
   const GUN = 'models/items/sniper/scifi_sniper_test_gun/scifi_sniper_test_gun.vmdl_c'
 
-  it('Sniper: кости ранца и винтовки добавляются в DATA, а стоковые AGRP/ANIM не ломаются', () => {
+  it('Sniper: кости ранца и винтовки добавляются в DATA и AGRP, а стоковый ANIM не ломается', () => {
     const hero = read(HERO)
     const back = read(BACK)
     const gun = read(GUN)
@@ -50,9 +50,12 @@ describe.skipIf(!fs.existsSync(STOCK))('кости анимированных п
     expect(names).toContain('rocket_base_JNT')
     expect(names).toContain('gun_barrel_center_JNT')
     expect(names.length).toBe(104)
-    // The engine's animation data is stock and untouched: no invented AGRP channels/segments.
-    expect(resourceBlock(merged, 'AGRP').data.equals(resourceBlock(hero, 'AGRP').data)).toBe(true)
+    // The engine's stock animation stream stays untouched: no invented ANIM segments.
     expect(resourceBlock(merged, 'ANIM').data.equals(resourceBlock(hero, 'ANIM').data)).toBe(true)
+    const agr = readKv3(resourceBlock(merged, 'AGRP').data)
+    const decodeKey = get(agr.root, 'm_decodeKey')
+    expect(list(get(decodeKey, 'm_boneArray')).length).toBe(104)
+    expect(num(agr, get(decodeKey, 'm_nChannelElements'))).toBe(343)
     // Added bones inherit the item's idle-frame rest pose, never zero scale.
     const hostBones = modelBoneNames(hero)
     const bakedBack = bakeIdlePose(back, hostBones)
@@ -62,24 +65,46 @@ describe.skipIf(!fs.existsSync(STOCK))('кости анимированных п
     expect(scales.slice(52).every((s) => s === 1)).toBe(true)
   }, 60000)
 
-  it('Earthshaker Deep Magma Totem: кости тотема попадают в DATA без правки анимаций тела', () => {
+  it('Arc Warden Wraithbinder: кости гаргулий попадают в DATA и AGRP тела с idle-позой, ANIM не тронут', () => {
+    const hero = read('models/heroes/arc_warden/arc_warden.vmdl_c')
+    const item = read('models/items/arc_warden/aw_ti9_immortal_shoulders/aw_ti9_immortal_shoulders.vmdl_c')
+    expect(hasAnimatedWearableTracks(hero, item)).toBe(true)
+    const merged = withWearableSkeletons(hero, [item])
+    expect(merged).not.toBe(hero)
+    expect(resourceBlock(merged, 'ANIM').data.equals(resourceBlock(hero, 'ANIM').data)).toBe(true)
+    const names = dataBoneNames(merged)
+    expect(names).toContain('bip002_pelvis')
+    expect(names).toContain('bip003_pelvis')
+    const bakedItem = bakeIdlePose(item, modelBoneNames(hero))
+    expect(dataBoneRest(merged, 'bip002_pelvis').pos).toEqual(dataBoneRest(bakedItem, 'bip002_pelvis').pos)
+    const agr = readKv3(resourceBlock(merged, 'AGRP').data)
+    const agrpNames = list(get(get(agr.root, 'm_decodeKey'), 'm_boneArray')).map((b) => text(get(b, 'm_name')))
+    expect(agrpNames).toEqual(expect.arrayContaining(names))
+  }, 60000)
+
+  it('Earthshaker Deep Magma Totem: кости тотема попадают в DATA и AGRP без правки ANIM тела', () => {
     const hero = read('models/heroes/earthshaker/earthshaker.vmdl_c')
     const item = read('models/items/earthshaker/deep_magma/deep_magma_totem.vmdl_c')
     expect(hasAnimatedWearableTracks(hero, item)).toBe(true)
     const merged = withWearableSkeletons(hero, [item])
     expect(merged).not.toBe(hero)
     expect(dataBoneNames(merged).map((n) => n.toLowerCase())).toEqual(expect.arrayContaining(['jaw_0_l', 'tongue_0_l']))
-    expect(resourceBlock(merged, 'AGRP').data.equals(resourceBlock(hero, 'AGRP').data)).toBe(true)
     expect(resourceBlock(merged, 'ANIM').data.equals(resourceBlock(hero, 'ANIM').data)).toBe(true)
+    const agr = readKv3(resourceBlock(merged, 'AGRP').data)
+    const agrpNames = list(get(get(agr.root, 'm_decodeKey'), 'm_boneArray')).map((b) => text(get(b, 'm_name')))
+    expect(agrpNames.map((n) => n.toLowerCase())).toEqual(expect.arrayContaining(['jaw_0_l', 'tongue_0_l']))
   }, 60000)
 
-  it('Dawnbreaker Astral Herald Weapon: кость orb0 добавляется в DATA, ANIM остаётся стоковым', () => {
+  it('Dawnbreaker Astral Herald Weapon: кость orb0 добавляется в DATA и AGRP, ANIM остаётся стоковым', () => {
     const hero = read('models/heroes/dawnbreaker/dawnbreaker.vmdl_c')
     const item = read('models/items/dawnbreaker/dawnbreaker_astral_angel_weapon/dawnbreaker_astral_angel_weapon.vmdl_c')
     expect(hasAnimatedWearableTracks(hero, item)).toBe(true)
     const merged = withWearableSkeletons(hero, [item])
     expect(merged).not.toBe(hero)
     expect(dataBoneNames(merged).map((n) => n.toLowerCase())).toContain('orb0')
+    const agr = readKv3(resourceBlock(merged, 'AGRP').data)
+    const agrpNames = list(get(get(agr.root, 'm_decodeKey'), 'm_boneArray')).map((b) => text(get(b, 'm_name')))
+    expect(agrpNames.map((n) => n.toLowerCase())).toContain('orb0')
     expect(resourceBlock(merged, 'ANIM').data.equals(resourceBlock(hero, 'ANIM').data)).toBe(true)
   }, 60000)
 

@@ -203,37 +203,6 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         baseOperations.push({ target, source: invisible, kind: 'model' })
       }
 
-      // Io: every skin in the head slot is a whole-body model, and the game draws the equipped
-      // head item model in addition to the hero body. Our selected skin is put under the hero body
-      // path (wisp.vmdl), so another equipped Io skin would be drawn over it and mix. Hide the
-      // other Io head models under Valve's invisible box so only the chosen skin shows.
-      if (hero.id === 'wisp' && invisible && archive.has(invisible)) {
-        const chosenModels = new Set(
-          baseOperations.filter((op) => op.kind === 'model' && op.target === heroBodyTarget && op.source !== op.target).map((op) => op.source)
-        )
-        if (chosenModels.size > 0) {
-          // An arcana's own model path can be named by its death particles (Io's shards), so keep
-          // that one; other whole-body skins are hidden even when chosen because the game draws
-          // the equipped item model in addition to the body we filled.
-          const kept = new Set(
-            config.selections
-              .map((sel) => data.items[sel.itemId])
-              .filter((it) => it && it.rarity === 'arcana' && it.apply.model)
-              .map((it) => compiledPathFor(it!.apply.model!))
-          )
-          for (const slot of hero.slots) {
-            for (const id of slot.itemIds) {
-              const model = data.items[id]?.apply.model
-              if (!model) continue
-              const target = compiledPathFor(model)
-              if (!target || kept.has(target) || !archive.has(target)) continue
-              if (baseOperations.some((op) => op.target === target)) continue
-              baseOperations.push({ target, source: invisible, kind: 'model' })
-            }
-          }
-        }
-      }
-
       // Slots of the hero that combine a model with the hero body, and which catalog item models
       // belong to each of them.
       const standaloneSlot = (slotId: string): boolean =>

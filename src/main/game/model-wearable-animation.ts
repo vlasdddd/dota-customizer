@@ -1300,10 +1300,93 @@ export function hasAnimatedWearableTracks(host: Buffer, donor: Buffer): boolean 
 
 
 /**
- * Adds the extra skeleton bones of animated wearables to the hero body's DATA skeleton only,
- * leaving its AGRP/ANIM untouched. The game animates the body with the stock animation data
- * (which the engine reads reliably), while the extra bones keep their baked idle rest pose
- * and follow their parents so the item mesh stays attached instead of collapsing underground.
+ * Appends donor AGRP bones missing from the host decode key and adds their channel elements.
+ * Existing element ids, masks and ANIM segments are left untouched: old animations still decode
+ * exactly as before, while the new bones rest in their baked idle pose and follow their parents.
+ */
+function appendAgrpBones(hostAgrKv: Kv3Block, donorAgrKv: Kv3Block, hostBoneNames: ReadonlySet<string>): boolean {
+  const hostKey = get(hostAgrKv.root, 'm_decodeKey')
+  const donorKey = get(donorAgrKv.root, 'm_decodeKey')
+  const hostBones = get(hostKey, 'm_boneArray')
+  const donorBones = get(donorKey, 'm_boneArray')
+  if (hostBones?.kind !== 'array' || donorBones?.kind !== 'array') return false
+  const hostNameToIndex = new Map<string, number>()
+  hostBones.items.forEach((bone, i) => {
+    const name = text(get(bone, 'm_name')).toLowerCase()
+    if (name) hostNameToIndex.set(name, i)
+  })
+  const unique: Array<{ donorIndex: number; name: string; nameLower: string }> = []
+  donorBones.items.forEach((bone, i) => {
+    const name = text(get(bone, 'm_name'))
+    const nameLower = name.toLowerCase()
+    if (!name || hostBoneNames.has(nameLower) || hostNameToIndex.has(nameLower)) return
+    if (unique.some((u) => u.nameLower === nameLower)) return
+    unique.push({ donorIndex: i, name, nameLower })
+  })
+  if (unique.length === 0) return false
+  const firstHostIndex = hostBones.items.length
+  unique.forEach((bone, i) => hostNameToIndex.set(bone.nameLower, firstHostIndex + i))
+
+  const templateNode = hostBones.items[0]?.kind === 'object' ? hostBones.items[0] as Obj : null
+  const hostScaleLike = templateNode ? get(templateNode, 'm_scale') : undefined
+  for (const bone of unique) {
+    const donorNode = donorBones.items[bone.donorIndex]
+    if (donorNode?.kind !== 'object') continue
+    const copied = detached(donorAgrKv, donorNode) as Obj
+    const parentNode = copied.members.get('m_parent')
+    const donorParent = parentNode?.kind === 'number' ? Math.trunc(num(donorAgrKv, parentNode)) : -1
+    const parentName = donorParent >= 0 ? text(get(donorBones.items[donorParent], 'm_name')).toLowerCase() : ''
+    const mappedParent = parentName ? hostNameToIndex.get(parentName) ?? -1 : -1
+    copied.members.set('m_parent', numberLike(parentNode?.kind === 'number' ? parentNode : undefined, mappedParent))
+    if (!copied.members.has('m_scale')) {
+      copied.members.set('m_scale', numberLike(hostScaleLike?.kind === 'number' ? hostScaleLike as Num : undefined, 1))
+    }
+    hostBones.items.push(copied)
+  }
+
+  const channels = list(get(hostKey, 'm_dataChannelArray'))
+  const channelByKind = new Map<BoneKind, Obj>()
+  for (const channel of channels) {
+    if (channel.kind !== 'object' || text(get(channel, 'm_szChannelClass')) !== 'BoneChannel') continue
+    const variable = text(get(channel, 'm_szVariableName'))
+    if (variable === 'Position') channelByKind.set('position', channel)
+    else if (variable === 'Angle') channelByKind.set('rotation', channel)
+    else if (variable === 'Scale') channelByKind.set('scale', channel)
+  }
+  const kindOrder: BoneKind[] = ['position', 'rotation', 'scale']
+  if (kindOrder.some((kind) => !channelByKind.has(kind))) return true
+  let nextElement = num(hostAgrKv, get(hostKey, 'm_nChannelElements'))
+  for (const kind of kindOrder) {
+    const channel = channelByKind.get(kind)!
+    const names = get(channel, 'm_szElementNameArray')
+    const indices = get(channel, 'm_nElementIndexArray')
+    const masks = get(channel, 'm_nElementMaskArray')
+    if (names?.kind !== 'array' || indices?.kind !== 'array' || masks?.kind !== 'array') continue
+    const likeIndex = indices.items[indices.items.length - 1]
+    const likeMask = masks.items[masks.items.length - 1]
+    let elementIndex = names.items.length
+    for (const bone of unique) {
+      names.items.push({ kind: 'string', value: bone.name })
+      indices.items.push(numberLike(likeIndex?.kind === 'number' ? likeIndex as Num : undefined, nextElement++))
+      const mask = (1 << (elementIndex % 32)) >>> 0
+      masks.items.push(numberLike(likeMask?.kind === 'number' ? likeMask as Num : undefined, mask))
+      elementIndex++
+    }
+  }
+  const countNode = get(hostKey, 'm_nChannelElements')
+  if (countNode?.kind === 'number') {
+    if (!setNumber(hostAgrKv, countNode, nextElement)) {
+      (hostKey as Obj).members.set('m_nChannelElements', numberLike(countNode, nextElement))
+    }
+  }
+  return true
+}
+
+/**
+ * Adds the extra skeleton bones of animated wearables to the hero body's DATA and AGRP skeletons,
+ * leaving its ANIM data untouched. The game animates the body with the stock animation clips
+ * (which the engine reads reliably); extra bones rest in the item's baked idle pose and follow
+ * their parents, so item meshes stay attached and in shape.
  */
 export function withWearableSkeletons(host: Buffer, donors: Buffer[]): Buffer {
   if (donors.length === 0) return host
@@ -1319,8 +1402,16 @@ export function withWearableSkeletons(host: Buffer, donors: Buffer[]): Buffer {
         if (![...donorBones].some((name) => !hostBones.has(name))) continue
         const hostKv = readKv3(resourceBlock(out, 'DATA').data)
         const donorKv = readKv3(resourceBlock(donor, 'DATA').data)
-        if (!joinSkeleton(hostKv, donorKv)) continue
-        out = resourceBlock(out, 'DATA').replace(writeKv3(hostKv))
+        if (joinSkeleton(hostKv, donorKv)) {
+          out = resourceBlock(out, 'DATA').replace(writeKv3(hostKv))
+        }
+        if (resourceBlocks(out).some((b) => b.name === 'AGRP') && resourceBlocks(donor).some((b) => b.name === 'AGRP')) {
+          const hostAgrKv = readKv3(resourceBlock(out, 'AGRP').data)
+          const donorAgrKv = readKv3(resourceBlock(donor, 'AGRP').data)
+          if (appendAgrpBones(hostAgrKv, donorAgrKv, hostBones)) {
+            out = resourceBlock(out, 'AGRP').replace(writeKv3(hostAgrKv))
+          }
+        }
       } catch { /* a donor this cannot read leaves the body as it was before that donor */ }
     }
     return out
