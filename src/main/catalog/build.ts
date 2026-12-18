@@ -1003,6 +1003,8 @@ export interface SupportOperation {
   poseFrom?: string
   /** Слот получил современную refit-модель через pathSwap другого предмета (QoP) */
   fromModernSwap?: boolean
+  snapshotPoseFrom?: string
+  snapshotHostModel?: string
 }
 
 export interface SupportEvaluation {

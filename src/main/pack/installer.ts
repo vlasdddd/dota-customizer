@@ -769,12 +769,15 @@ export class PackInstaller {
           poseFrom: string | null
           /** Wearable models whose extra-bone animation tracks are copied into this hero body. */
           overlayAnimations: string[]
+          /** Snapshot copy: donor model and host body model for bone-name remapping. */
+          snapshotPoseFrom: string | null
+          snapshotHostModel: string | null
         }
         const planned = new Map<string, PlannedEntry>()
         const ensurePlanned = (target: string, source: string, kind: PlannedEntry['kind']): PlannedEntry => {
           const existing = planned.get(target)
           if (existing) return existing
-          const made: PlannedEntry = { source, kind, inject: [], children: [], strip: [], attachCopies: [], needsSurface: false, mergeModels: [], skin: 0, bodygroups: new Map(), hideModel: false, stripCloth: false, renumberSequences: false, bakeIdlePose: false, bakeHostTarget: null, poseFrom: null, overlayAnimations: [] }
+          const made: PlannedEntry = { source, kind, inject: [], children: [], strip: [], attachCopies: [], needsSurface: false, mergeModels: [], skin: 0, bodygroups: new Map(), hideModel: false, stripCloth: false, renumberSequences: false, bakeIdlePose: false, bakeHostTarget: null, poseFrom: null, overlayAnimations: [], snapshotPoseFrom: null, snapshotHostModel: null }
           planned.set(target, made)
           return made
         }
@@ -802,6 +805,8 @@ export class PackInstaller {
           if (file.overlayAnimations?.length) {
             entry.overlayAnimations = [...new Set([...entry.overlayAnimations, ...file.overlayAnimations])]
           }
+          if (file.snapshotPoseFrom && !entry.snapshotPoseFrom) entry.snapshotPoseFrom = file.snapshotPoseFrom
+          if (file.snapshotHostModel && !entry.snapshotHostModel) entry.snapshotHostModel = file.snapshotHostModel
           if (file.skin && file.skin > 0 && entry.skin === 0) entry.skin = file.skin
           for (const rule of file.bodygroups || []) {
             const group = rule.group.toLowerCase()
@@ -961,6 +966,22 @@ export class PackInstaller {
         for (const [target, entry] of planned) {
           let bytes = archive.read(entry.source)
           if (!bytes) throw new Error(`Не удалось прочитать ресурс ${entry.source}`)
+          if (entry.kind === 'snapshot' && entry.snapshotPoseFrom && entry.snapshotHostModel) {
+            // Snapshot points are authored in the original item's rest pose. Put their bone names
+            // on the hero body's base bones (the same ancestors the static-baked item mesh uses)
+            // so they keep following the body while moving instead of depending on overlay bones.
+            try {
+              const sourceModel = archive.read(entry.snapshotPoseFrom)
+              const hostModel = archive.read(entry.snapshotHostModel)
+              if (sourceModel && hostModel) {
+                const available = modelBoneNameMap(hostModel)
+                if (available.size > 0) {
+                  const remapped = remapSnapshotBones(bytes, sourceModel, available)
+                  if (remapped) bytes = remapped
+                }
+              }
+            } catch { /* keep the snapshot unchanged */ }
+          }
           if (entry.kind === 'model' && entry.bakeIdlePose && entry.bakeHostTarget && entry.source !== target) {
             // Item models under a stock wearable path are combined with the hero body: bake the
             // item's idle pose into the vertices and bind it to the hero's own bones as a static

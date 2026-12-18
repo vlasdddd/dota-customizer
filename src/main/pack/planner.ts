@@ -50,6 +50,8 @@ export interface PlannedFile {
   poseFrom?: string
   /** Модели-предметы, чьи анимации уникальных костей переносятся в модель тела (ANIM/AGRP/скелет) */
   overlayAnimations?: string[]
+  snapshotPoseFrom?: string
+  snapshotHostModel?: string
 }
 
 /** Применяет правила bodygroup_visibility к операциям, записывающим нужную модель. */
@@ -261,7 +263,7 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
       // their own refit .vsnap snapshots. Ambient particle children still name the old origin
       // snapshots, which describe the old frock geometry; put the refit snapshot bytes under
       // those old paths so the particles follow the refit frock.
-      const snapshotSwaps = new Map<string, { from: string; to: string }>()
+      const snapshotSwaps = new Map<string, { from: string; to: string; model: string }>()
       const snapshotBasename = (p: string): string => p.slice(p.lastIndexOf('/') + 1).toLowerCase()
       for (const selection of config.selections) {
         const apply = data.items[selection.itemId]?.apply
@@ -275,6 +277,12 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
           try { oldSnaps = references(fromBytes).filter((r) => /\.vsnap$/i.test(r)) } catch { oldSnaps = [] }
           try { newSnaps = references(toBytes).filter((r) => /\.vsnap$/i.test(r)) } catch { newSnaps = [] }
           if (!oldSnaps.length || !newSnaps.length) continue
+          const modelPath = compiledPathFor(swap.to)
+          for (const newSnap of newSnaps) {
+            const target = compiledPathFor(newSnap)
+            if (!archive.has(target) || snapshotSwaps.has(target)) continue
+            snapshotSwaps.set(target, { from: newSnap, to: newSnap, model: modelPath })
+          }
           const byBase = new Map(newSnaps.map((p) => [snapshotBasename(p), p]))
           for (const oldSnap of oldSnaps) {
             const base = snapshotBasename(oldSnap)
@@ -285,14 +293,23 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
             const target = compiledPathFor(oldSnap)
             const source = compiledPathFor(candidate)
             if (!archive.has(target) || !archive.has(source)) continue
-            snapshotSwaps.set(target, { from: oldSnap, to: candidate })
+            snapshotSwaps.set(target, { from: oldSnap, to: candidate, model: modelPath })
           }
         }
       }
+      const snapshotHostTarget = compiledPathFor(hero.model)
+      const snapshotHostModel = baseOperations.find((op) => op.kind === 'model' && op.target === snapshotHostTarget)?.source
+        || (archive.has(snapshotHostTarget) ? snapshotHostTarget : undefined)
       for (const target of snapshotSwaps.keys()) {
         if (baseOperations.some((op) => op.target === target)) continue
         const swap = snapshotSwaps.get(target)!
-        baseOperations.push({ target, source: compiledPathFor(swap.to), kind: 'snapshot' })
+        baseOperations.push({
+          target,
+          source: compiledPathFor(swap.to),
+          kind: 'snapshot',
+          snapshotPoseFrom: swap.model,
+          ...(snapshotHostModel ? { snapshotHostModel } : {})
+        })
       }
 
       const heroBodyTarget = compiledPathFor(hero.model)
@@ -800,7 +817,9 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         ...(op.renumberSequences ? { renumberSequences: true } : {}),
         ...(op.bakeIdlePose ? { bakeIdlePose: true } : {}),
         ...(op.poseFrom ? { poseFrom: op.poseFrom } : {}),
-        ...(op.overlayAnimations?.length ? { overlayAnimations: [...op.overlayAnimations] } : {})
+        ...(op.overlayAnimations?.length ? { overlayAnimations: [...op.overlayAnimations] } : {}),
+        ...(op.snapshotPoseFrom ? { snapshotPoseFrom: op.snapshotPoseFrom } : {}),
+        ...(op.snapshotHostModel ? { snapshotHostModel: op.snapshotHostModel } : {})
       }
       seen.set(op.target, file)
       files.push(file)

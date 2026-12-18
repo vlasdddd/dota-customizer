@@ -12,6 +12,7 @@ import { references, resourceBlock } from '../src/main/game/resource'
 import { planPack } from '../src/main/pack/planner'
 import { buildTerrainVpk } from '../src/main/pack/installer'
 import { mergedModel } from '../src/main/game/model-merge'
+import { modelBoneNameMap, remapSnapshotBones } from '../src/main/game/model-snapshot-bones'
 import type { PackConfig } from '../src/shared/types'
 
 const STOCK = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\dota 2 beta\\game\\dota\\pak01_dir.vpk'
@@ -473,8 +474,26 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     const refitSnapDir = 'particles/models/items/queenofpain/qop_2022_immortal/qop_2022_immortal_arcana_refit/'
     expect(plan.files.find((f) => f.target === `${oldSnapDir}qop_2022_dress_edge_left_fx.vsnap_c`)?.source)
       .toBe(`${refitSnapDir}qop_2022_dress_edge_left_fx.vsnap_c`)
+    const edgePlan = plan.files.find((f) => f.target === `${oldSnapDir}qop_2022_dress_edge_left_fx.vsnap_c`)!
+    expect(edgePlan.snapshotPoseFrom).toContain('qop_2022_immortal_arcana_refit.vmdl_c')
+    expect(edgePlan.snapshotHostModel).toContain('queenofpain_arcana.vmdl_c')
     expect(plan.files.find((f) => f.target === `${oldSnapDir}qop_2022_dress_neck_left_fx.vsnap_c`)?.source)
       .toBe(`${refitSnapDir}qop_arcana_2022_dress_neck_left_fx.vsnap_c`)
+    // Direct refit snapshot paths used by the neck children are overridden too so their bone
+    // names are collapsed to the hero body's base bones (same ancestors as the baked dress).
+    const refitNeck = plan.files.find((f) => f.target === `${refitSnapDir}qop_arcana_2022_dress_neck_left_fx.vsnap_c`)
+    expect(refitNeck?.snapshotPoseFrom).toContain('qop_2022_immortal_arcana_refit.vmdl_c')
+    // Spot-check the remap: refit-only skirt bones become host body bones.
+    const remappedEdge = remapSnapshotBones(
+      archive.read(edgePlan.source)!,
+      archive.read(edgePlan.snapshotPoseFrom!)!,
+      modelBoneNameMap(archive.read(edgePlan.snapshotHostModel!)!)
+    )
+    expect(remappedEdge).not.toBeNull()
+    const snapKv = readKv3(resourceBlock(remappedEdge!, 'DATA').data)
+    const snapBones = (snapKv.root as any).members.get('string_list').items.map((x: any) => x.kind === 'string' ? x.value : '')
+    expect(snapBones.some((n: string) => /^ImmortalSkirt/i.test(n))).toBe(false)
+    expect(snapBones).toContain('Root_0')
     const plain = archive.read(body!.target)!
     const installed = plannedBodyModel(archive, plain, body!)
     const stock = sequenceFacts(plain)
