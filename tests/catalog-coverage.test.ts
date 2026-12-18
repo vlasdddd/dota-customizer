@@ -467,6 +467,14 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
       'particles/econ/items/queen_of_pain/qop_2022_immortal/queen_arcana_2022_ambient.vpcf'
     ])
     expect(body?.overlayAnimations).toEqual(['models/items/queenofpain/qop_2022_immortal/qop_2022_immortal_arcana_refit.vmdl_c'])
+    // Ambient particle children still name the old frock snapshots; the refit snapshot bytes are
+    // put under those paths (same name, and the neck's qop_arcana_2022_* name).
+    const oldSnapDir = 'particles/models/items/queenofpain/qop_2022_immortal/qop_2022_immortal/'
+    const refitSnapDir = 'particles/models/items/queenofpain/qop_2022_immortal/qop_2022_immortal_arcana_refit/'
+    expect(plan.files.find((f) => f.target === `${oldSnapDir}qop_2022_dress_edge_left_fx.vsnap_c`)?.source)
+      .toBe(`${refitSnapDir}qop_2022_dress_edge_left_fx.vsnap_c`)
+    expect(plan.files.find((f) => f.target === `${oldSnapDir}qop_2022_dress_neck_left_fx.vsnap_c`)?.source)
+      .toBe(`${refitSnapDir}qop_arcana_2022_dress_neck_left_fx.vsnap_c`)
     const plain = archive.read(body!.target)!
     const installed = plannedBodyModel(archive, plain, body!)
     const stock = sequenceFacts(plain)

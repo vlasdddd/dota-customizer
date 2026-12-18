@@ -3,7 +3,7 @@ import type { CategoryId, PackConfig, SupportLevel } from '../../shared/types'
 import { baseSlotKey, compiledPathFor, evaluateCategoryItemSupport, evaluateHeroItemSupport, type SupportOperation } from '../catalog/build'
 import { hasAnimatedWearableTracks } from '../game/model-wearable-animation'
 import { staticWearableForHost } from '../game/model-static-wearable'
-import { resourceBlocks } from '../game/resource'
+import { references, resourceBlocks } from '../game/resource'
 import { dragsCloth } from '../game/model-cloth'
 import type { BodygroupRule, CatalogData } from '../catalog/types'
 import type { VpkArchive } from '../game/vpk'
@@ -251,6 +251,44 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         } else if (ev.level === 'partial') {
           warnings.push(`${slot.label}: ${item.name} - ${ev.notes.join('; ')}`)
         }
+      }
+
+      // Refits (QoP arcana swapping the 2022 immortal frock to its arcana refit) reference
+      // their own refit .vsnap snapshots. Ambient particle children still name the old origin
+      // snapshots, which describe the old frock geometry; put the refit snapshot bytes under
+      // those old paths so the particles follow the refit frock.
+      const snapshotSwaps = new Map<string, { from: string; to: string }>()
+      const snapshotBasename = (p: string): string => p.slice(p.lastIndexOf('/') + 1).toLowerCase()
+      for (const selection of config.selections) {
+        const apply = data.items[selection.itemId]?.apply
+        for (const swap of apply?.pathSwaps || []) {
+          if (!/\.vmdl$/i.test(swap.from) || !/\.vmdl$/i.test(swap.to)) continue
+          const fromBytes = archive.read(compiledPathFor(swap.from))
+          const toBytes = archive.read(compiledPathFor(swap.to))
+          if (!fromBytes || !toBytes) continue
+          let oldSnaps: string[] = []
+          let newSnaps: string[] = []
+          try { oldSnaps = references(fromBytes).filter((r) => /\.vsnap$/i.test(r)) } catch { oldSnaps = [] }
+          try { newSnaps = references(toBytes).filter((r) => /\.vsnap$/i.test(r)) } catch { newSnaps = [] }
+          if (!oldSnaps.length || !newSnaps.length) continue
+          const byBase = new Map(newSnaps.map((p) => [snapshotBasename(p), p]))
+          for (const oldSnap of oldSnaps) {
+            const base = snapshotBasename(oldSnap)
+            let candidate = byBase.get(base)
+            const neck = /^qop_2022_(dress_neck_(?:left|right)_fx\.vsnap)$/i.exec(base)
+            if (!candidate && neck) candidate = byBase.get(`qop_arcana_2022_${neck[1].toLowerCase()}`)
+            if (!candidate || candidate.toLowerCase() === oldSnap.toLowerCase()) continue
+            const target = compiledPathFor(oldSnap)
+            const source = compiledPathFor(candidate)
+            if (!archive.has(target) || !archive.has(source)) continue
+            snapshotSwaps.set(target, { from: oldSnap, to: candidate })
+          }
+        }
+      }
+      for (const target of snapshotSwaps.keys()) {
+        if (baseOperations.some((op) => op.target === target)) continue
+        const swap = snapshotSwaps.get(target)!
+        baseOperations.push({ target, source: compiledPathFor(swap.to), kind: 'snapshot' })
       }
 
       const heroBodyTarget = compiledPathFor(hero.model)
