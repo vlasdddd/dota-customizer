@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import { VpkArchive } from '../src/main/game/vpk'
-import { modernStaticWearableForHost, prepareModernWearableCodec, staticWearableForHost } from '../src/main/game/model-static-wearable'
+import { copyIdlePoseFromDonor, modernStaticWearableForHost, prepareModernWearableCodec, staticWearableForHost } from '../src/main/game/model-static-wearable'
 import { mergedModel } from '../src/main/game/model-merge'
 import { modelBoneNameMap, remapSnapshotBones } from '../src/main/game/model-snapshot-bones'
 import { bakeIdlePose } from '../src/main/game/model-idle-pose'
@@ -221,6 +221,30 @@ describe.skipIf(!fs.existsSync(STOCK))('an item with its own skeleton made into 
         expect(bones).toEqual(['Spine_1'])
       }
     }
+  }, 60000)
+
+  it('QoP frock: legacy multi-LOD mesh is baked static onto hero bones with the refit idle pose', () => {
+    const host = read('models/items/queenofpain/queenofpain_arcana/queenofpain_arcana.vmdl_c')
+    const refit = read('models/items/queenofpain/qop_2022_immortal/qop_2022_immortal_arcana_refit.vmdl_c')
+    const orig = read('models/items/queenofpain/qop_2022_immortal/qop_2022_immortal.vmdl_c')
+    const patched = copyIdlePoseFromDonor(orig, refit, host)
+    expect(patched).not.toBe(orig)
+    const out = staticWearableForHost(patched, host, { preserveRestPose: true, allowMultipleMeshes: true })
+    const blocks = resourceBlocks(out)
+    const names = blocks.map((b) => b.name)
+    expect(names).not.toContain('AGRP')
+    expect(names).not.toContain('ANIM')
+    expect(names).not.toContain('PHYS')
+    expect(blocks.filter((b) => b.name === 'MDAT')).toHaveLength(2)
+    expect(blocks.filter((b) => b.name === 'MBUF')).toHaveLength(2)
+    // Only hero-body bones remain, like the stock static wearables (skirt bones fold to root).
+    const bones = [...modelBoneNames(out)]
+    expect(bones.length).toBeLessThan(40)
+    expect(bones.every((b) => modelBoneNames(host).has(b))).toBe(true)
+    const ctrl = readKv3(resourceBlock(out, 'CTRL').data)
+    const rows = list(get(ctrl.root, 'embedded_meshes'))
+    expect(rows).toHaveLength(2)
+    expect(rows.every((r) => get(r, 'mesh_index')?.kind === 'number' && get(r, 'vbib_block')?.kind === 'number')).toBe(true)
   }, 60000)
 
   it('QoP refit frock: modern MVTX/MIDX wearable is rebuilt as legacy MDAT/MBUF static model', async () => {

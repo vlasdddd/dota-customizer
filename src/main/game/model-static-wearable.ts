@@ -488,17 +488,19 @@ function blockIndexAt(kv: Kv3Block, obj: Kv3Node | undefined, key: string): numb
   return n?.kind === 'number' ? Math.trunc(int(kv, n)) : -1
 }
 
-export function staticWearableForHost(model: Buffer, host: Buffer | null): Buffer {
+function staticWearableSingleMesh(model: Buffer, host: Buffer | null, preserveRestPose = false): Buffer {
   if (!host) return model
   const hostBones = modelBoneNames(host)
   if (hostBones.size === 0) return model
   // Bake the item's idle first frame into its unique bone rest transforms. The AGRP bone array
   // then holds the local transforms of the pose we want the item to have in the hero's rest state.
-  let baked: Buffer
-  try {
-    baked = bakeIdlePose(model, hostBones)
-  } catch {
-    baked = model
+  let baked: Buffer = model
+  if (!preserveRestPose) {
+    try {
+      baked = bakeIdlePose(model, hostBones)
+    } catch {
+      baked = model
+    }
   }
   const bakedBones = modelBoneNames(baked)
   const unique = [...bakedBones].filter((name) => !hostBones.has(name))
@@ -811,6 +813,342 @@ export function staticWearableForHost(model: Buffer, host: Buffer | null): Buffe
   } catch {
     return baked
   }
+}
+
+/** Static bake for older MDAT/MBUF wearables with several embedded LOD meshes. */
+function staticWearableMultiMesh(model: Buffer, host: Buffer | null, preserveRestPose = false): Buffer {
+  if (!host) return model
+  const hostBones = modelBoneNames(host)
+  if (hostBones.size === 0) return model
+  let baked: Buffer = model
+  if (!preserveRestPose) {
+    try {
+      baked = bakeIdlePose(model, hostBones)
+    } catch {
+      baked = model
+    }
+  }
+  const bakedBones = modelBoneNames(baked)
+  const unique = [...bakedBones].filter((name) => !hostBones.has(name))
+  if (unique.length === 0) return model
+  try {
+    const blocks = resourceBlocks(baked)
+    const dataIndex = blocks.findIndex((b) => b.name === 'DATA')
+    const ctrlIndex = blocks.findIndex((b) => b.name === 'CTRL')
+    const agrpIndex = blocks.findIndex((b) => b.name === 'AGRP')
+    if (dataIndex < 0 || ctrlIndex < 0 || agrpIndex < 0) return baked
+    const ctrlKv = readKv3(baked.subarray(blocks[ctrlIndex].at, blocks[ctrlIndex].at + blocks[ctrlIndex].size))
+    const meshes = list(get(ctrlKv.root, 'embedded_meshes'))
+    if (meshes.length < 2) return baked
+    const meshInfos = meshes.map((row) => ({
+      meshDataIndex: blockIndexAt(ctrlKv, row, 'data_block'),
+      meshVbibIndex: blockIndexAt(ctrlKv, row, 'vbib_block')
+    }))
+    if (!meshInfos.every((m) => m.meshDataIndex >= 0 && m.meshVbibIndex >= 0
+      && blocks[m.meshDataIndex]?.name === 'MDAT' && blocks[m.meshVbibIndex]?.name === 'MBUF')) return baked
+
+    const agrp = readAgrp(baked)
+    if (!agrp || agrp.length === 0) return baked
+    const agrpWorldMatrices = agrpWorldMatricesFor(agrp)
+    const agrpByName = new Map<string, number>()
+    agrp.forEach((b, i) => { if (b.lower && !agrpByName.has(b.lower)) agrpByName.set(b.lower, i) })
+
+    const hostParent = new Map<string, string>()
+    try {
+      const kv = readKv3(resourceBlock(host, 'DATA').data)
+      const sk = get(kv.root, 'm_modelSkeleton')
+      const names = list(get(sk, 'm_boneName')).map(text)
+      const parents = list(get(sk, 'm_nParent')).map((n) => Math.trunc(int(kv, n)))
+      names.forEach((n, i) => {
+        if (!n) return
+        const p = parents[i]
+        if (p >= 0 && p < names.length) hostParent.set(n.toLowerCase(), names[p].toLowerCase())
+      })
+    } catch { /* optional */ }
+
+    const ancestorOf = new Map<number, string | null>()
+    const findAncestor = (index: number, seen = new Set<number>()): string | null => {
+      if (ancestorOf.has(index)) return ancestorOf.get(index) ?? null
+      const b = agrp[index]
+      if (!b || !b.lower || seen.has(index)) return null
+      if (hostBones.has(b.lower)) { ancestorOf.set(index, b.lower); return b.lower }
+      seen.add(index)
+      const p = b.parent
+      const found = p >= 0 && p < agrp.length ? findAncestor(p, seen) : null
+      ancestorOf.set(index, found)
+      return found
+    }
+    for (let i = 0; i < agrp.length; i++) findAncestor(i)
+
+    const palette: StaticBone[] = []
+    const paletteIndex = new Map<string, number>()
+    for (let i = 0; i < agrp.length; i++) {
+      const b = agrp[i]
+      if (!b.lower || !hostBones.has(b.lower) || paletteIndex.has(b.lower) || !b.name) continue
+      const world = agrpWorldMatrices[i]
+      const inv = inverseAffine(world)
+      if (!inv) continue
+      let parentName = ''
+      const hp = hostParent.get(b.lower)
+      if (hp && hostBones.has(hp)) parentName = hp
+      paletteIndex.set(b.lower, palette.length)
+      palette.push({ name: b.name, lower: b.lower, parentName, invBind: inv, world })
+    }
+    if (palette.length === 0) return baked
+    const nearestPalette = (boneIndex: number): number => {
+      const ancestor = findAncestor(boneIndex)
+      return ancestor !== null ? paletteIndex.get(ancestor) ?? -1 : -1
+    }
+
+    const parsed = meshInfos.map((info, meshIndex) => {
+      const mdatKv = readKv3(baked.subarray(blocks[info.meshDataIndex].at, blocks[info.meshDataIndex].at + blocks[info.meshDataIndex].size))
+      const mdatSkeleton = get(mdatKv.root, 'm_skeleton')
+      const mdatBones = get(mdatSkeleton, 'm_bones')
+      if (mdatBones?.kind !== 'array' || mdatBones.items.length === 0) return null
+      const originalMeshBones: MeshPaletteBone[] = mdatBones.items.map((node) => {
+        if (node.kind !== 'object') return { name: '', lower: '', invBind: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] }
+        const name = text(get(node, 'm_boneName'))
+        return {
+          name,
+          lower: name.toLowerCase(),
+          invBind: list(get(node, 'm_invBindPose')).map((n) => int(mdatKv, n))
+        }
+      })
+      if (originalMeshBones.length === 0) return null
+      return { ...info, meshIndex, mdatKv, mdatSkeleton, mdatBones, originalMeshBones }
+    })
+    if (parsed.some((p) => p === null)) return baked
+    const parts = parsed as Array<NonNullable<(typeof parsed)[number]>>
+
+    const existingInvBind = new Map<string, Mat>()
+    for (const pm of parts) {
+      for (const b of pm.originalMeshBones) if (b.lower && !existingInvBind.has(b.lower)) existingInvBind.set(b.lower, b.invBind)
+    }
+    for (const b of palette) {
+      const existing = existingInvBind.get(b.lower)
+      if (existing) b.invBind = existing
+    }
+
+    const changedVbib = new Map<number, Buffer>()
+    for (const pm of parts) {
+      const raw = Buffer.from(baked.subarray(blocks[pm.meshVbibIndex].at, blocks[pm.meshVbibIndex].at + blocks[pm.meshVbibIndex].size))
+      const vbs = readVbib(raw)
+      if (!vbs) return baked
+      const boneMatrixCache = new Map<number, Mat>()
+      const skinMatrix = (paletteBone: number): Mat => {
+        const cached = boneMatrixCache.get(paletteBone)
+        if (cached) return cached
+        const mb = pm.originalMeshBones[paletteBone]
+        const m = mulMat(agrpByName.has(mb.lower) ? agrpWorldMatrices[agrpByName.get(mb.lower)!] : [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], mb.invBind)
+        boneMatrixCache.set(paletteBone, m)
+        return m
+      }
+      for (const vb of vbs) {
+        const posField = vb.fields.find((f) => f.name.toUpperCase() === 'POSITION')
+        const normalField = vb.fields.find((f) => f.name.toUpperCase() === 'NORMAL')
+        const indexField = vb.fields.find((f) => f.name.toUpperCase() === 'BLENDINDICES')
+        const weightField = vb.fields.find((f) => f.name.toUpperCase() === 'BLENDWEIGHT')
+        if (!posField || !normalField || !indexField || !weightField) return baked
+        if (posField.dxgi !== 6 || normalField.dxgi !== 28 || indexField.dxgi !== 30 || weightField.dxgi !== 28) return baked
+        if (posField.offset + 12 > vb.size || normalField.offset + 4 > vb.size || indexField.offset + 4 > vb.size || weightField.offset + 4 > vb.size) return baked
+        for (let n = 0; n < vb.count; n++) {
+          const at = vb.dataStart + n * vb.size
+          const p = [raw.readFloatLE(at + posField.offset), raw.readFloatLE(at + posField.offset + 4), raw.readFloatLE(at + posField.offset + 8)]
+          const nb = at + normalField.offset
+          const ib = at + indexField.offset
+          const wb = at + weightField.offset
+          const frame = decodeFrame(raw[nb], raw[nb + 1], raw[nb + 2], raw[nb + 3])
+          const idx = [raw[ib], raw[ib + 1], raw[ib + 2], raw[ib + 3]]
+          const weights = [raw[wb], raw[wb + 1], raw[wb + 2], raw[wb + 3]].map((x) => x / 255)
+          const outPos = [0, 0, 0]
+          const outNormal = [0, 0, 0]
+          const outTangent = [0, 0, 0]
+          const byPalette = new Map<number, number>()
+          let total = 0
+          for (let k = 0; k < 4; k++) {
+            const w = weights[k]
+            if (!(w > 1e-5)) continue
+            const bone = pm.originalMeshBones[idx[k]]
+            if (!bone) continue
+            const m = skinMatrix(idx[k])
+            const pp = applyMat(m, p)
+            const nn = applyDir(m, frame.normal)
+            const tt = applyDir(m, frame.tangent)
+            for (let j = 0; j < 3; j++) {
+              outPos[j] += pp[j] * w
+              outNormal[j] += nn[j] * w
+              outTangent[j] += tt[j] * w
+            }
+            const agrpAt = agrpByName.get(bone.lower)
+            const mapped = agrpAt !== undefined ? nearestPalette(agrpAt) : -1
+            if (mapped >= 0) {
+              byPalette.set(mapped, (byPalette.get(mapped) ?? 0) + w)
+              total += w
+            }
+          }
+          if (!(total > 0)) {
+            const fallback = paletteIndex.get('root') ?? 0
+            byPalette.set(fallback, 1)
+            total = 1
+          }
+          const top = [...byPalette.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4)
+          const weightSum = top.reduce((s, [, w]) => s + w, 0) || 1
+          const outIdx = [0, 0, 0, 0]
+          const outW = [0, 0, 0, 0]
+          let placed = 0
+          for (let k = 0; k < top.length; k++) {
+            outIdx[k] = top[k][0]
+            outW[k] = Math.round((top[k][1] / weightSum) * 255)
+            placed += outW[k]
+          }
+          if (placed !== 255 && top.length > 0) outW[0] = Math.max(0, Math.min(255, outW[0] + 255 - placed))
+          for (let k = 0; k < 4; k++) {
+            raw[ib + k] = outIdx[k]
+            raw[wb + k] = outW[k]
+          }
+          raw.writeFloatLE(finite(outPos[0], p[0]), at + posField.offset)
+          raw.writeFloatLE(finite(outPos[1], p[1]), at + posField.offset + 4)
+          raw.writeFloatLE(finite(outPos[2], p[2]), at + posField.offset + 8)
+          const enc = encodeFrame(normalize(outNormal), normalize(outTangent), frame.left)
+          raw[nb] = enc[0]; raw[nb + 1] = enc[1]; raw[nb + 2] = enc[2]; raw[nb + 3] = enc[3]
+        }
+      }
+      changedVbib.set(pm.meshVbibIndex, raw)
+    }
+
+    const changedMdat = new Map<number, Buffer>()
+    for (const pm of parts) {
+      const templateBone = pm.mdatBones.items.find((x) => x.kind === 'object')
+      if (!templateBone) return baked
+      const originalByName = new Map<string, Obj>()
+      for (const node of pm.mdatBones.items) {
+        if (node.kind !== 'object') continue
+        const nm = text(get(node, 'm_boneName')).toLowerCase()
+        if (nm && !originalByName.has(nm)) originalByName.set(nm, node)
+      }
+      const newMeshBones: Kv3Node[] = palette.map((b) => {
+        const src = originalByName.get(b.lower) ?? templateBone
+        const copied = detached(pm.mdatKv, src) as Obj
+        copied.members.set('m_boneName', cloneString(b.name))
+        copied.members.set('m_parentName', cloneString(b.parentName ? (agrp.find((x) => x.lower === b.parentName)?.name ?? '') : ''))
+        const invTemplate = array(get(src, 'm_invBindPose'))
+        copied.members.set('m_invBindPose', numArray(pm.mdatKv, invTemplate, b.invBind, true))
+        return copied
+      })
+      ;(pm.mdatBones as Arr).items = newMeshBones
+      const boneParents = get(pm.mdatSkeleton, 'm_boneParents')
+      if (boneParents?.kind === 'array') boneParents.items = []
+      const attachments = get(pm.mdatKv.root, 'm_attachments')
+      if (attachments?.kind === 'array') {
+        for (const att of attachments.items) {
+          const value = get(att, 'value')
+          const names = get(value, 'm_influenceNames')
+          if (names?.kind !== 'array') continue
+          const rotations = get(value, 'm_vInfluenceRotations')
+          const offsets = get(value, 'm_vInfluenceOffsets')
+          names.items = names.items.map((n, slot) => {
+            const lower = text(n).toLowerCase()
+            const agrpAt = agrpByName.get(lower)
+            if (agrpAt === undefined) return n
+            const pal = nearestPalette(agrpAt)
+            if (pal < 0) return n
+            if (palette[pal].lower === lower) return n
+            try {
+              const off = readNumbers(pm.mdatKv, offsets?.kind === 'array' ? offsets.items[slot] : undefined) ?? [0, 0, 0]
+              const rot = readNumbers(pm.mdatKv, rotations?.kind === 'array' ? rotations.items[slot] : undefined) ?? [0, 0, 0, 1]
+              const desired = mulMat(agrpWorldMatrices[agrpAt], localMatrix(off, rot, 1))
+              const ancestorInverse = inverseAffine(palette[pal].world) ?? palette[pal].invBind
+              const local = mulMat(ancestorInverse, desired)
+              const newOff = [local[3], local[7], local[11]]
+              const newRot = quatFromMatrix(local)
+              if (offsets?.kind !== 'array' || rotations?.kind !== 'array'
+                || !replaceNumbers(offsets.items[slot], newOff) || !replaceNumbers(rotations.items[slot], newRot)) return n
+            } catch {
+              return n
+            }
+            return cloneString(palette[pal].name)
+          })
+        }
+      }
+      changedMdat.set(pm.meshDataIndex, writeKv3(pm.mdatKv))
+    }
+
+    const dataKv = readKv3(baked.subarray(blocks[dataIndex].at, blocks[dataIndex].at + blocks[dataIndex].size))
+    const dataRoot = dataKv.root
+    if (dataRoot.kind !== 'object') return baked
+    const dataSkeleton = get(dataRoot, 'm_modelSkeleton')
+    if (dataSkeleton?.kind !== 'object') return baked
+    const dataNames = list(get(dataSkeleton, 'm_boneName')).map(text)
+    const dataIndexByName = new Map<string, number>()
+    dataNames.forEach((n, i) => { const l = n.toLowerCase(); if (l && !dataIndexByName.has(l)) dataIndexByName.set(l, i) })
+    const pickDataBone = (b: StaticBone): number => dataIndexByName.get(b.lower) ?? dataIndexByName.get('root') ?? 0
+    const parentIndexOf = (b: StaticBone): number => {
+      let p = b.parentName
+      const seen = new Set<string>()
+      while (p && !seen.has(p)) {
+        seen.add(p)
+        const at = paletteIndex.get(p)
+        if (at !== undefined) return at
+        p = hostParent.get(p) ?? ''
+      }
+      return -1
+    }
+    for (const [field, value] of [...(dataSkeleton as Obj).members]) {
+      if (value.kind !== 'array') continue
+      if (field === 'm_nParent') {
+        ;(dataSkeleton as Obj).members.set(field, numArray(dataKv, value, palette.map(parentIndexOf), false))
+        continue
+      }
+      const replaced = palette.map((b) => {
+        const node = value.items[pickDataBone(b)]
+        if (!node) return numberOfType(field === 'm_bonePosParent' || field === 'm_boneRotParent' || field === 'm_boneScaleParent' ? 5 : 11, 0)
+        return detached(dataKv, node)
+      })
+      ;(dataSkeleton as Obj).members.set(field, { ...value, items: replaced })
+    }
+    const oldTable = get(dataRoot, 'm_remappingTable')
+    const oldStarts = get(dataRoot, 'm_remappingTableStarts')
+    if (oldTable?.kind === 'array') {
+      const identity: number[] = []
+      for (let m = 0; m < parts.length; m++) for (let i = 0; i < palette.length; i++) identity.push(i)
+      ;(dataRoot as Obj).members.set('m_remappingTable', numArray(dataKv, oldTable, identity, false))
+    }
+    if (oldStarts?.kind === 'array') {
+      const starts = parts.map((_, i) => i * palette.length)
+      ;(dataRoot as Obj).members.set('m_remappingTableStarts', numArray(dataKv, oldStarts, starts, false))
+    }
+
+    let out = baked
+    for (const [idx, data] of changedVbib) out = replaceBlockAt(out, idx, data)
+    for (const [idx, data] of changedMdat) out = replaceBlockAt(out, idx, data)
+    out = replaceBlockAt(out, dataIndex, writeKv3(dataKv))
+    out = stripAnimationBlocks(out, ctrlKv)
+    return out
+  } catch {
+    return baked
+  }
+}
+
+/** Static-bakes a wearable onto hero body bones; supports one or several legacy MDAT/MBUF meshes. */
+export function staticWearableForHost(
+  model: Buffer,
+  host: Buffer | null,
+  options: { preserveRestPose?: boolean; allowMultipleMeshes?: boolean } = {}
+): Buffer {
+  if (!host) return model
+  try {
+    const blocks = resourceBlocks(model)
+    const ctrlBlock = blocks.find((b) => b.name === 'CTRL')
+    if (ctrlBlock) {
+      const ctrlKv = readKv3(model.subarray(ctrlBlock.at, ctrlBlock.at + ctrlBlock.size))
+      const rows = list(get(ctrlKv.root, 'embedded_meshes'))
+      if (options.allowMultipleMeshes && rows.length > 1
+        && rows.every((row) => get(row, 'data_block')?.kind === 'number' && get(row, 'vbib_block')?.kind === 'number')) {
+        return staticWearableMultiMesh(model, host, options.preserveRestPose ?? false)
+      }
+    }
+  } catch { /* fall through to single-mesh path */ }
+  return staticWearableSingleMesh(model, host, options.preserveRestPose ?? false)
 }
 
 function agrpWorldMatricesFor(bones: AgrpBone[]): Mat[] {

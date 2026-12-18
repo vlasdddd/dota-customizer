@@ -961,6 +961,18 @@ export class PackInstaller {
         for (const [target, entry] of planned) {
           let bytes = archive.read(entry.source)
           if (!bytes) throw new Error(`Не удалось прочитать ресурс ${entry.source}`)
+          let poseApplied = false
+          if (entry.kind === 'model' && entry.poseFrom && entry.bakeHostTarget) {
+            const donor = archive.read(entry.poseFrom)
+            const heroSource = planned.get(entry.bakeHostTarget)?.source ?? entry.bakeHostTarget
+            const hostModel = modelBytes(heroSource)
+            if (donor && hostModel) {
+              try {
+                bytes = copyIdlePoseFromDonor(bytes, donor, hostModel)
+                poseApplied = true
+              } catch { /* keep the model as it is */ }
+            }
+          }
           if (entry.kind === 'model' && entry.bakeIdlePose && entry.bakeHostTarget && entry.source !== target) {
             // Item models under a stock wearable path are combined with the hero body: bake the
             // item's idle pose into the vertices and bind it to the hero's own bones as a static
@@ -969,7 +981,10 @@ export class PackInstaller {
               const heroSource = planned.get(entry.bakeHostTarget)?.source ?? entry.bakeHostTarget
               const hostModel = modelBytes(heroSource)
               try {
-                let converted = staticWearableForHost(bytes, hostModel)
+                let converted = staticWearableForHost(bytes, hostModel, {
+                  preserveRestPose: poseApplied,
+                  allowMultipleMeshes: Boolean(entry.poseFrom)
+                })
                 // A modern-layout submesh cannot go under a stock wearable path as-is: the
                 // game's combiner scrambles its bones. Rebuild it as an old-layout static mesh.
                 if (target.startsWith('models/heroes/')
@@ -980,14 +995,6 @@ export class PackInstaller {
                 }
                 bytes = converted
               } catch { /* keep the model as it is */ }
-            }
-          }
-          if (entry.kind === 'model' && entry.poseFrom && entry.bakeHostTarget) {
-            const donor = archive.read(entry.poseFrom)
-            const heroSource = planned.get(entry.bakeHostTarget)?.source ?? entry.bakeHostTarget
-            const hostModel = modelBytes(heroSource)
-            if (donor && hostModel) {
-              try { bytes = copyIdlePoseFromDonor(bytes, donor, hostModel) } catch { /* keep the model as it is */ }
             }
           }
           if (entry.kind === 'model' && entry.skin > 0) {
