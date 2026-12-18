@@ -456,18 +456,16 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     const body = plan.files.find((f) => f.target === 'models/heroes/queenofpain/queenofpain.vmdl_c')
     expect(body?.source).toContain('queenofpain_arcana')
     expect(body?.stripActivities).toEqual(expect.arrayContaining(['arcana', 'qop_2022']))
-    // The arcana path swap gives the 2022 immortal frock the arcana refit pose. The stock
-    // shoulders path keeps the item's own legacy mesh (a modern-layout submesh there is
-    // scrambled by the game combiner) and copies the refit idle pose onto its bones; the body
-    // skeleton overlay takes its extra bones from the refit model.
+    // The arcana path swap gives the 2022 immortal frock the arcana refit model. It is static-
+    // baked onto the hero bones by the installer; its ambient particles (only the arcana-level
+    // variant, not the old non-arcana one) are attached to the hero body which keeps the refit
+    // skeleton for their named snapshot bones.
     const shoulders = plan.files.find((f) => f.target === 'models/heroes/queenofpain/shoulders.vmdl_c')
-    expect(shoulders?.source).toBe('models/items/queenofpain/qop_2022_immortal/qop_2022_immortal.vmdl_c')
-    expect(shoulders?.poseFrom).toBe('models/items/queenofpain/qop_2022_immortal/qop_2022_immortal_arcana_refit.vmdl_c')
+    expect(shoulders?.source).toBe('models/items/queenofpain/qop_2022_immortal/qop_2022_immortal_arcana_refit.vmdl_c')
     expect(shoulders?.injectParticles).toBeUndefined()
-    expect(body?.injectParticles).toEqual(expect.arrayContaining([
-      'particles/econ/items/queen_of_pain/qop_2022_immortal/queen_2022_ambient.vpcf',
+    expect(body?.injectParticles).toEqual([
       'particles/econ/items/queen_of_pain/qop_2022_immortal/queen_arcana_2022_ambient.vpcf'
-    ]))
+    ])
     expect(body?.overlayAnimations).toEqual(['models/items/queenofpain/qop_2022_immortal/qop_2022_immortal_arcana_refit.vmdl_c'])
     const plain = archive.read(body!.target)!
     const installed = plannedBodyModel(archive, plain, body!)
@@ -491,8 +489,7 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     ])], data, archive)
     expect(full.errors).toEqual([])
     const fullShoulders = full.files.find((f) => f.target === 'models/heroes/queenofpain/shoulders.vmdl_c')
-    expect(fullShoulders?.source).toBe('models/items/queenofpain/qop_2022_immortal/qop_2022_immortal.vmdl_c')
-    expect(fullShoulders?.poseFrom).toContain('qop_2022_immortal_arcana_refit')
+    expect(fullShoulders?.source).toContain('qop_2022_immortal_arcana_refit')
     expect(full.files.find((f) => f.target === 'models/heroes/queenofpain/queenofpain_legs.vmdl_c')?.source)
       .toContain('qop_2022_immortal_legs_arcana_refit')
   })

@@ -1,6 +1,6 @@
 import type { Attr, CategoryId, CategoryMeta } from '../../shared/types'
 
-export const CATALOG_SCHEMA_VERSION = 15
+export const CATALOG_SCHEMA_VERSION = 16
 
 export interface ParticleSwap {
   /** исходный (стоковый) путь .vpcf из items_game */
@@ -13,6 +13,8 @@ export interface ParticleSwap {
 export interface CreatedParticle {
   path: string
   asset: string
+  /** Уровень арканы героя, при котором действует этот particle_create (если задан). */
+  requiredArcanaLevel?: number
 }
 
 /** Правило видимости части модели (bodygroup_visibility): group получает значение value на модели model. */
@@ -72,6 +74,8 @@ export interface ItemApplySource {
   pictures: ParticleSwap[]
   /** модификаторы анимаций activity (например arcana), которые нужно снять с модели героя */
   activities: string[]
+  /** Уровень арканы, который предмет даёт герою (arcana_level). */
+  arcanaLevel?: number
   /** модели курьера (обычная и летающая) из courier/courier_flying */
   courierGround: string | null
   courierFlying: string | null

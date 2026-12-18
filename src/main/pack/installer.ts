@@ -14,7 +14,7 @@ import { withBodygroups, withoutMeshes } from '../game/model-bodygroups'
 import { withoutCloth } from '../game/model-cloth'
 import { withSkin } from '../game/model-skin'
 import { bakeIdlePose } from '../game/model-idle-pose'
-import { copyIdlePoseFromDonor, modernStaticWearableForHost, prepareModernWearableCodec, staticWearableForHost } from '../game/model-static-wearable'
+import { modernStaticWearableForHost, prepareModernWearableCodec, staticWearableForHost } from '../game/model-static-wearable'
 import { withWearableSkeletons } from '../game/model-wearable-animation'
 import { modelBoneNameMap, remapSnapshotBones } from '../game/model-snapshot-bones'
 import { displacedSequenceNames, numberedAs, withMotionOf } from '../game/model-sequences'
@@ -961,18 +961,6 @@ export class PackInstaller {
         for (const [target, entry] of planned) {
           let bytes = archive.read(entry.source)
           if (!bytes) throw new Error(`Не удалось прочитать ресурс ${entry.source}`)
-          let poseApplied = false
-          if (entry.kind === 'model' && entry.poseFrom && entry.bakeHostTarget) {
-            const donor = archive.read(entry.poseFrom)
-            const heroSource = planned.get(entry.bakeHostTarget)?.source ?? entry.bakeHostTarget
-            const hostModel = modelBytes(heroSource)
-            if (donor && hostModel) {
-              try {
-                bytes = copyIdlePoseFromDonor(bytes, donor, hostModel)
-                poseApplied = true
-              } catch { /* keep the model as it is */ }
-            }
-          }
           if (entry.kind === 'model' && entry.bakeIdlePose && entry.bakeHostTarget && entry.source !== target) {
             // Item models under a stock wearable path are combined with the hero body: bake the
             // item's idle pose into the vertices and bind it to the hero's own bones as a static
@@ -981,17 +969,20 @@ export class PackInstaller {
               const heroSource = planned.get(entry.bakeHostTarget)?.source ?? entry.bakeHostTarget
               const hostModel = modelBytes(heroSource)
               try {
-                let converted = staticWearableForHost(bytes, hostModel, {
-                  preserveRestPose: poseApplied,
-                  allowMultipleMeshes: Boolean(entry.poseFrom)
-                })
-                // A modern-layout submesh cannot go under a stock wearable path as-is: the
-                // game's combiner scrambles its bones. Rebuild it as an old-layout static mesh.
+                let converted = bytes
                 if (target.startsWith('models/heroes/')
-                  && resourceBlocks(converted).some((b) => b.name === 'AGRP')
-                  && resourceBlocks(bytes).some((b) => b.name === 'MVTX')) {
-                  const modern = modernStaticWearableForHost(bytes, hostModel)
-                  if (modern !== bytes && !resourceBlocks(modern).some((b) => b.name === 'AGRP')) converted = modern
+                  && resourceBlocks(bytes).some((b) => b.name === 'MVTX')
+                  && resourceBlocks(bytes).some((b) => b.name === 'MIDX')) {
+                  // Modern-layout refit (QoP's 2022 frock on arcana): first rebuild its buffers
+                  // as legacy MDAT/MBUF keeping its baked skeleton, then static-bake the refit
+                  // geometry onto the hero bones like any other stock wearable.
+                  const legacy = modernStaticWearableForHost(bytes, hostModel, { keepAgrp: true })
+                  if (legacy !== bytes && resourceBlocks(legacy).some((b) => b.name === 'AGRP')) {
+                    const baked = staticWearableForHost(legacy, hostModel, { preserveRestPose: true, allowMultipleMeshes: true })
+                    if (baked !== legacy && !resourceBlocks(baked).some((b) => b.name === 'AGRP')) converted = baked
+                  }
+                } else {
+                  converted = staticWearableForHost(bytes, hostModel)
                 }
                 bytes = converted
               } catch { /* keep the model as it is */ }

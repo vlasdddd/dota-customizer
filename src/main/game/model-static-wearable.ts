@@ -1215,7 +1215,57 @@ function legacyMbuf(
  * there is skinned with scrambled bones (QoP's 2022 immortal frock wrapped around the body).
  * Material references and mesh draw calls are kept; animation/physics blocks are dropped.
  */
-export function modernStaticWearableForHost(model: Buffer, host: Buffer | null): Buffer {
+function decodePackedFrame(data: Buffer, at: number): { normal: number[]; tangent: number[]; left: boolean } {
+  const value = data.readUInt32LE(at)
+  const left = (value & 1) !== 0
+  const turn = (value >>> 1) & 0x7ff
+  const qx = (value >>> 12) & 0x3ff
+  const qy = (value >>> 22) & 0x3ff
+  const back = (q: number): number => (q / 1023) * 2 - 1
+  const x = back(qx)
+  const y = back(qy)
+  const ax = Math.abs(x)
+  const ay = Math.abs(y)
+  let nx: number, ny: number, nz: number
+  if (ax + ay <= 1) {
+    nx = x; ny = y; nz = 1 - ax - ay
+  } else {
+    const sx = x < 0 ? -1 : 1
+    const sy = y < 0 ? -1 : 1
+    nx = (1 - ay) * sx
+    ny = (1 - ax) * sy
+    nz = -(ax + ay - 1)
+  }
+  const nl = Math.hypot(nx, ny, nz) || 1
+  const normal = [nx / nl, ny / nl, nz / nl]
+  const side = normal[2] >= 0 ? 1 : -1
+  const r = 1 / (side + normal[2])
+  const axis = [
+    1 - side * normal[0] * normal[0] * r,
+    -side * normal[0] * normal[1] * r,
+    -side * normal[0]
+  ]
+  const across = [
+    normal[1] * axis[2] - normal[2] * axis[1],
+    normal[2] * axis[0] - normal[0] * axis[2],
+    normal[0] * axis[1] - normal[1] * axis[0]
+  ]
+  const angle = (turn / 2047) * Math.PI * 2
+  const c = Math.cos(angle)
+  const s = Math.sin(angle)
+  const tangent = [
+    axis[0] * c + across[0] * s,
+    axis[1] * c + across[1] * s,
+    axis[2] * c + across[2] * s
+  ]
+  return { normal, tangent, left }
+}
+
+export function modernStaticWearableForHost(
+  model: Buffer,
+  host: Buffer | null,
+  options: { keepAgrp?: boolean } = {}
+): Buffer {
   if (!host) return model
   const hostBones = modelBoneNames(host)
   if (hostBones.size === 0) return model
@@ -1248,7 +1298,7 @@ export function modernStaticWearableForHost(model: Buffer, host: Buffer | null):
       const vbStride = int(ctrlKv, get(vbNode, 'm_nElementSizeInBytes'))
       const ibCount = int(ctrlKv, get(ibNode, 'm_nElementCount'))
       const ibWidth = int(ctrlKv, get(ibNode, 'm_nElementSizeInBytes'))
-      const fields = list(get(vbNode, 'm_inputLayoutFields')).map((f) => ({
+      let fields = list(get(vbNode, 'm_inputLayoutFields')).map((f) => ({
         name: text(get(f, 'm_pSemanticName')),
         semanticIndex: int(ctrlKv, get(f, 'm_nSemanticIndex')),
         format: int(ctrlKv, get(f, 'm_Format')),
@@ -1265,6 +1315,19 @@ export function modernStaticWearableForHost(model: Buffer, host: Buffer | null):
       } else {
         if (vbRaw.length < vbCount * vbStride) return model
         vbData = Buffer.from(vbRaw.subarray(0, vbCount * vbStride))
+      }
+      // Old-layout MBUF stores the packed 4-byte tangent frame (dxgi 28); the modern layout
+      // writes the same direction in one 32-bit packed word (dxgi 42). Convert it back.
+      const normalField = fields.find((f) => f.name.toUpperCase() === 'NORMAL')
+      if (normalField && normalField.format === 42) {
+        if (normalField.offset + 4 > vbStride) return model
+        for (let n = 0; n < vbCount; n++) {
+          const at = n * vbStride + normalField.offset
+          const frame = decodePackedFrame(vbData, at)
+          const enc = encodeFrame(frame.normal, frame.tangent, frame.left)
+          vbData[at] = enc[0]; vbData[at + 1] = enc[1]; vbData[at + 2] = enc[2]; vbData[at + 3] = enc[3]
+        }
+        fields = fields.map((f) => (f === normalField ? { ...f, format: 28 } : f))
       }
       if (truthField(get(ibNode, 'm_bMeshoptCompressed'))) {
         ibData = Buffer.alloc(ibCount * ibWidth)
@@ -1307,6 +1370,10 @@ export function modernStaticWearableForHost(model: Buffer, host: Buffer | null):
       ...meshBlocks,
       { name: 'CTRL', data: writeKv3(ctrlKv) }
     ]
+    if (options.keepAgrp) {
+      const agrp = blocks.find((b) => b.name === 'AGRP')
+      if (agrp) outBlocks.push({ name: 'AGRP', data: baked.subarray(agrp.at, agrp.at + agrp.size) })
+    }
     for (const name of ['RERL', 'RED2']) {
       const block = blocks.find((b) => b.name === name)
       if (block) outBlocks.push({ name, data: baked.subarray(block.at, block.at + block.size) })

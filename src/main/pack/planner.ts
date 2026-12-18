@@ -194,6 +194,8 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         return names.includes('MVTX') && names.includes('MIDX')
       }
 
+      const heroArcanaLevel = Math.max(0, ...config.selections.map((sel) => data.items[sel.itemId]?.apply.arcanaLevel ?? 0))
+
       // Обычные операции выбранных предметов (модели слотов, арканы, призывы, частицы).
       const baseOperations: SupportOperation[] = []
       for (const selection of config.selections) {
@@ -212,29 +214,34 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
           continue
         }
         const swappedModel = swapModelSource(item.apply.model)
-        // A modern-layout refit (QoP's 2022 immortal frock) cannot go under a stock wearable
-        // path directly: the game's combiner scrambles its bones. Keep the item's own legacy
-        // mesh under the stock path and take the refit's idle pose on the hero skeleton instead.
-        const keepLegacySource = Boolean(
-          item.apply.model && swappedModel && swappedModel !== item.apply.model
-          && modelIsModern(swappedModel) && !modelIsModern(item.apply.model)
-        )
-        const modelForEval = keepLegacySource ? item.apply.model : swappedModel
-        const swappedApply = modelForEval && modelForEval !== item.apply.model
-          ? { ...item.apply, model: modelForEval }
+        const swappedApply = swappedModel && swappedModel !== item.apply.model
+          ? { ...item.apply, model: swappedModel }
           : item.apply
+        // particle_create modifiers for arcana levels form layered variants (QoP's 2022 frock has
+        // a level-0 non-arcana ambient and level-1/2 arcana ambient). Only the highest matching
+        // level for the selected setup is active in the game.
+        const requiredLevels = (swappedApply.particleCreate || [])
+          .map((p) => p.requiredArcanaLevel)
+          .filter((n): n is number => n !== undefined)
+        let activeArcanaLevel = 0
+        for (const level of requiredLevels) {
+          if (level <= heroArcanaLevel && level > activeArcanaLevel) activeArcanaLevel = level
+        }
+        const particleCreate = (swappedApply.particleCreate || []).filter((p) =>
+          p.requiredArcanaLevel === undefined || p.requiredArcanaLevel === activeArcanaLevel
+        )
+        const withParticleFilter = { ...swappedApply, particleCreate }
         // Io renders the hero body under every equipped head skin. A skin forced at the base
         // body path must not also replace shared particle files, or it leaks arcana effects into
         // the other skins; keep model/icon swaps only.
         const evaluatedItem = hero.id === 'wisp'
-          ? { ...item, apply: { ...swappedApply, particles: [], particleCombined: [], particleCreate: [], pathSwaps: [] } }
-          : { ...item, apply: swappedApply }
+          ? { ...item, apply: { ...withParticleFilter, particles: [], particleCombined: [], particleCreate: [], pathSwaps: [] } }
+          : { ...item, apply: withParticleFilter }
         const ev = evaluateHeroItemSupport(archive, hero, slot, evaluatedItem, data.unitModels)
-        if (keepLegacySource && swappedModel) {
-          const poseFrom = compiledPathFor(swappedModel)
+        if (swappedModel && swappedModel !== item.apply.model && modelIsModern(swappedModel)) {
           const stockTarget = slot.defaultModel ? compiledPathFor(slot.defaultModel) : ''
           for (const op of ev.operations) {
-            if (op.primary && op.kind === 'model' && op.target === stockTarget) op.poseFrom = poseFrom
+            if (op.primary && op.kind === 'model' && op.target === stockTarget) op.fromModernSwap = true
           }
         }
         if (ev.operations.length > 0) baseOperations.push(...ev.operations)
@@ -396,7 +403,9 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
       // skinned to the frock's named snapshot bones. The baked static wearable only keeps hero
       // body bones, so attach those particles to the hero body model, which carries the refit
       // skeleton overlay (and its rest pose matches the baked skirt).
-      const posedWearables = baseOperations.filter((op) => op.kind === 'model' && op.poseFrom && op.injectParticles?.length)
+      const posedWearables = baseOperations.filter((op) =>
+        op.kind === 'model' && op.fromModernSwap && op.injectParticles?.length
+      )
       if (posedWearables.length > 0) {
         let bodyOp = baseOperations.find((op) => op.kind === 'model' && op.target === heroBodyTarget)
         if (!bodyOp && archive.has(heroBodyTarget)) {

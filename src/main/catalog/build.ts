@@ -248,6 +248,7 @@ function extractApply(raw: KVObject): ItemApplySource {
   const responseCriteria: Array<{ key: string; value: string }> = []
   const pictures: ParticleSwap[] = []
   const activities: string[] = []
+  let arcanaLevel = 0
   const entitySwaps: EntitySwap[] = []
   const pathSwaps: ParticleSwap[] = []
   const formSwaps: ParticleSwap[] = []
@@ -331,8 +332,15 @@ function extractApply(raw: KVObject): ItemApplySource {
             || /^models\//i.test(targetAsset)
             || /^particles\/.+\.vpcf$/i.test(targetAsset)
           if (particlePath && validTarget) {
-            if (!particleCreate.some((p) => p.path === particlePath && p.asset === targetAsset)) {
-              particleCreate.push({ path: particlePath, asset: targetAsset })
+            const requiredRaw = kvString(mod.required_arcana_level).trim()
+            const requiredArcanaLevel = /^\d+$/.test(requiredRaw) ? Number.parseInt(requiredRaw, 10) : undefined
+            if (!particleCreate.some((p) => p.path === particlePath && p.asset === targetAsset
+              && p.requiredArcanaLevel === requiredArcanaLevel)) {
+              particleCreate.push({
+                path: particlePath,
+                asset: targetAsset,
+                ...(requiredArcanaLevel !== undefined ? { requiredArcanaLevel } : {})
+              })
             }
           }
         } else if (type === 'bodygroup_visibility') {
@@ -369,6 +377,9 @@ function extractApply(raw: KVObject): ItemApplySource {
           // Модификатор анимаций (arcana и т. п.): в игре его включает надетый предмет.
           // Для файловой подмены модели снимаем его с анимаций (см. model-anim.ts).
           if (modifier) activities.push(modifier)
+        } else if (type === 'arcana_level') {
+          const level = Number.parseInt(kvString(mod.level, '0'), 10) || 0
+          if (level > arcanaLevel) arcanaLevel = level
         } else if (type === 'ability_icon' || type === 'icon_replacement_hero' || type === 'icon_replacement_hero_minimap') {
           // Иконка способности / портрет героя / иконка миникарты из ресурсов игры.
           const folders = type === 'ability_icon'
@@ -476,6 +487,7 @@ function extractApply(raw: KVObject): ItemApplySource {
     responseCriteria,
     pictures,
     activities: [...new Set(activities)],
+    arcanaLevel,
     courierGround,
     courierFlying,
     courierGroundDire,
@@ -989,6 +1001,8 @@ export interface SupportOperation {
   primary?: boolean
   /** Модель-источник idle-позы (refit-версия) для старой модели предмета */
   poseFrom?: string
+  /** Слот получил современную refit-модель через pathSwap другого предмета (QoP) */
+  fromModernSwap?: boolean
 }
 
 export interface SupportEvaluation {
