@@ -46,6 +46,8 @@ export interface PlannedFile {
   renumberSequences?: boolean
   /** вписать idle-позу первого кадра в rest-скелет уникальных костей модели предмета */
   bakeIdlePose?: boolean
+  /** refit-модель, из idle-позы которой берётся поза костей старой модели предмета */
+  poseFrom?: string
   /** Модели-предметы, чьи анимации уникальных костей переносятся в модель тела (ANIM/AGRP/скелет) */
   overlayAnimations?: string[]
 }
@@ -182,6 +184,16 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         return current
       }
 
+      const modelIsModern = (raw: string | null | undefined): boolean => {
+        if (!raw) return false
+        const path = compiledPathFor(raw)
+        if (!archive.has(path)) return false
+        const bytes = archive.read(path)
+        if (!bytes) return false
+        const names = resourceBlocks(bytes).map((b) => b.name)
+        return names.includes('MVTX') && names.includes('MIDX')
+      }
+
       // Обычные операции выбранных предметов (модели слотов, арканы, призывы, частицы).
       const baseOperations: SupportOperation[] = []
       for (const selection of config.selections) {
@@ -200,8 +212,16 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
           continue
         }
         const swappedModel = swapModelSource(item.apply.model)
-        const swappedApply = swappedModel && swappedModel !== item.apply.model
-          ? { ...item.apply, model: swappedModel }
+        // A modern-layout refit (QoP's 2022 immortal frock) cannot go under a stock wearable
+        // path directly: the game's combiner scrambles its bones. Keep the item's own legacy
+        // mesh under the stock path and take the refit's idle pose on the hero skeleton instead.
+        const keepLegacySource = Boolean(
+          item.apply.model && swappedModel && swappedModel !== item.apply.model
+          && modelIsModern(swappedModel) && !modelIsModern(item.apply.model)
+        )
+        const modelForEval = keepLegacySource ? item.apply.model : swappedModel
+        const swappedApply = modelForEval && modelForEval !== item.apply.model
+          ? { ...item.apply, model: modelForEval }
           : item.apply
         // Io renders the hero body under every equipped head skin. A skin forced at the base
         // body path must not also replace shared particle files, or it leaks arcana effects into
@@ -210,6 +230,13 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
           ? { ...item, apply: { ...swappedApply, particles: [], particleCombined: [], particleCreate: [], pathSwaps: [] } }
           : { ...item, apply: swappedApply }
         const ev = evaluateHeroItemSupport(archive, hero, slot, evaluatedItem, data.unitModels)
+        if (keepLegacySource && swappedModel) {
+          const poseFrom = compiledPathFor(swappedModel)
+          const stockTarget = slot.defaultModel ? compiledPathFor(slot.defaultModel) : ''
+          for (const op of ev.operations) {
+            if (op.primary && op.kind === 'model' && op.target === stockTarget) op.poseFrom = poseFrom
+          }
+        }
         if (ev.operations.length > 0) baseOperations.push(...ev.operations)
         if (ev.level === 'none') {
           warnings.push(`${slot.label}: ${item.name} — ${ev.notes[0] || 'установка недоступна'}`)
@@ -341,7 +368,7 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         const apply = data.items[selection.itemId]?.apply
         if (!apply) continue
         const models = [
-          ...(apply.model ? [apply.model] : []),
+          ...(apply.model ? [swapModelSource(apply.model) ?? apply.model] : []),
           ...(apply.additionalModels || []),
           ...(apply.pathSwaps || []).map((swap) => swap.to)
         ]
@@ -559,6 +586,7 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
       if (from.stripCloth) into.stripCloth = true
       if (from.renumberSequences) into.renumberSequences = true
       if (from.bakeIdlePose) into.bakeIdlePose = true
+      if (from.poseFrom && !into.poseFrom) into.poseFrom = from.poseFrom
       if (from.overlayAnimations?.length) {
         into.overlayAnimations = [...new Set([...(into.overlayAnimations || []), ...from.overlayAnimations])]
       }
@@ -681,6 +709,7 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         if (op.stripCloth) existing.stripCloth = true
         if (op.renumberSequences) existing.renumberSequences = true
         if (op.bakeIdlePose) existing.bakeIdlePose = true
+        if (op.poseFrom && !existing.poseFrom) existing.poseFrom = op.poseFrom
         if (op.overlayAnimations?.length) {
           existing.overlayAnimations = [...new Set([...(existing.overlayAnimations || []), ...op.overlayAnimations])]
         }
@@ -701,6 +730,7 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         ...(op.stripCloth ? { stripCloth: true } : {}),
         ...(op.renumberSequences ? { renumberSequences: true } : {}),
         ...(op.bakeIdlePose ? { bakeIdlePose: true } : {}),
+        ...(op.poseFrom ? { poseFrom: op.poseFrom } : {}),
         ...(op.overlayAnimations?.length ? { overlayAnimations: [...op.overlayAnimations] } : {})
       }
       seen.set(op.target, file)

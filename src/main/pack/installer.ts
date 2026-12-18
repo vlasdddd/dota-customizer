@@ -14,7 +14,7 @@ import { withBodygroups, withoutMeshes } from '../game/model-bodygroups'
 import { withoutCloth } from '../game/model-cloth'
 import { withSkin } from '../game/model-skin'
 import { bakeIdlePose } from '../game/model-idle-pose'
-import { modernStaticWearableForHost, prepareModernWearableCodec, staticWearableForHost } from '../game/model-static-wearable'
+import { copyIdlePoseFromDonor, modernStaticWearableForHost, prepareModernWearableCodec, staticWearableForHost } from '../game/model-static-wearable'
 import { withWearableSkeletons } from '../game/model-wearable-animation'
 import { modelBoneNameMap, remapSnapshotBones } from '../game/model-snapshot-bones'
 import { displacedSequenceNames, numberedAs, withMotionOf } from '../game/model-sequences'
@@ -765,6 +765,8 @@ export class PackInstaller {
           bakeIdlePose: boolean
           /** Stock path of the hero body the model is combined with in the game. */
           bakeHostTarget: string | null
+          /** Refit model whose idle pose is copied onto this legacy wearable's bones. */
+          poseFrom: string | null
           /** Wearable models whose extra-bone animation tracks are copied into this hero body. */
           overlayAnimations: string[]
         }
@@ -772,7 +774,7 @@ export class PackInstaller {
         const ensurePlanned = (target: string, source: string, kind: PlannedEntry['kind']): PlannedEntry => {
           const existing = planned.get(target)
           if (existing) return existing
-          const made: PlannedEntry = { source, kind, inject: [], children: [], strip: [], attachCopies: [], needsSurface: false, mergeModels: [], skin: 0, bodygroups: new Map(), hideModel: false, stripCloth: false, renumberSequences: false, bakeIdlePose: false, bakeHostTarget: null, overlayAnimations: [] }
+          const made: PlannedEntry = { source, kind, inject: [], children: [], strip: [], attachCopies: [], needsSurface: false, mergeModels: [], skin: 0, bodygroups: new Map(), hideModel: false, stripCloth: false, renumberSequences: false, bakeIdlePose: false, bakeHostTarget: null, poseFrom: null, overlayAnimations: [] }
           planned.set(target, made)
           return made
         }
@@ -806,6 +808,7 @@ export class PackInstaller {
             if (!entry.bodygroups.has(group)) entry.bodygroups.set(group, rule.value)
           }
           if (file.hideModel) entry.hideModel = true
+          if (file.poseFrom && !entry.poseFrom) entry.poseFrom = file.poseFrom
           if (file.stripCloth) entry.stripCloth = true
           if (file.renumberSequences) entry.renumberSequences = true
           if (file.bakeIdlePose) {
@@ -977,6 +980,14 @@ export class PackInstaller {
                 }
                 bytes = converted
               } catch { /* keep the model as it is */ }
+            }
+          }
+          if (entry.kind === 'model' && entry.poseFrom && entry.bakeHostTarget) {
+            const donor = archive.read(entry.poseFrom)
+            const heroSource = planned.get(entry.bakeHostTarget)?.source ?? entry.bakeHostTarget
+            const hostModel = modelBytes(heroSource)
+            if (donor && hostModel) {
+              try { bytes = copyIdlePoseFromDonor(bytes, donor, hostModel) } catch { /* keep the model as it is */ }
             }
           }
           if (entry.kind === 'model' && entry.skin > 0) {

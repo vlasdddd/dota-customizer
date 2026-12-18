@@ -982,3 +982,79 @@ export function modernStaticWearableForHost(model: Buffer, host: Buffer | null):
     return model
   }
 }
+
+/**
+ * Copies the idle rest pose of bones shared by `target` and `donor` (refit model) into the
+ * target's DATA and AGRP skeleton. Used when a selected item's legacy mesh stays under the stock
+ * wearable path while the game would swap it to a modern refit: the legacy mesh keeps its own
+ * topology but sits in the refit idle pose on the hero skeleton.
+ */
+export function copyIdlePoseFromDonor(target: Buffer, donor: Buffer, host: Buffer): Buffer {
+  try {
+    const hostBones = modelBoneNames(host)
+    if (hostBones.size === 0) return target
+    const bakedDonor = bakeIdlePose(donor, hostBones)
+    if (!resourceBlocks(target).some((b) => b.name === 'DATA') || !resourceBlocks(target).some((b) => b.name === 'AGRP')) return target
+    const donorData = readKv3(resourceBlock(bakedDonor, 'DATA').data)
+    const targetData = readKv3(resourceBlock(target, 'DATA').data)
+    const dSk = get(donorData.root, 'm_modelSkeleton')
+    const tSk = get(targetData.root, 'm_modelSkeleton')
+    if (dSk?.kind !== 'object' || tSk?.kind !== 'object') return target
+    const dNames = list(get(dSk, 'm_boneName')).map(text)
+    const tNames = list(get(tSk, 'm_boneName')).map(text)
+    const donorIndex = new Map<string, number>()
+    dNames.forEach((n, i) => { if (n) donorIndex.set(n.toLowerCase(), i) })
+    const dPos = list(get(dSk, 'm_bonePosParent'))
+    const dRot = list(get(dSk, 'm_boneRotParent'))
+    const dScale = list(get(dSk, 'm_boneScaleParent'))
+    const tPos = list(get(tSk, 'm_bonePosParent'))
+    const tRot = list(get(tSk, 'm_boneRotParent'))
+    const tScale = list(get(tSk, 'm_boneScaleParent'))
+    for (let i = 0; i < tNames.length; i++) {
+      const at = donorIndex.get(tNames[i].toLowerCase())
+      if (at === undefined) continue
+      const dP = dPos[at], dR = dRot[at]
+      if (dP?.kind === 'array' && tPos[i]?.kind === 'array') {
+        tPos[i] = numArray(targetData, tPos[i] as Arr, list(dP).map((x) => int(donorData, x)), true)
+      }
+      if (dR?.kind === 'array' && tRot[i]?.kind === 'array') {
+        tRot[i] = numArray(targetData, tRot[i] as Arr, list(dR).map((x) => int(donorData, x)), true)
+      }
+      const dS = dScale[at]
+      if (dS?.kind === 'number' && tScale[i]?.kind === 'number') {
+        tScale[i] = detached(donorData, dS) as Num
+      }
+    }
+    let out = resourceBlock(target, 'DATA').replace(writeKv3(targetData))
+
+    const donorAgr = readKv3(resourceBlock(bakedDonor, 'AGRP').data)
+    const targetAgr = readKv3(resourceBlock(out, 'AGRP').data)
+    const dKey = get(donorAgr.root, 'm_decodeKey')
+    const tKey = get(targetAgr.root, 'm_decodeKey')
+    if (dKey?.kind === 'object' && tKey?.kind === 'object') {
+      const dAgrBones = list(get(dKey, 'm_boneArray'))
+      const tAgrBones = list(get(tKey, 'm_boneArray'))
+      const dAgrByName = new Map<string, Obj>()
+      for (const b of dAgrBones) {
+        if (b.kind !== 'object') continue
+        const n = text(get(b, 'm_name')).toLowerCase()
+        if (n) dAgrByName.set(n, b)
+      }
+      for (const b of tAgrBones) {
+        if (b.kind !== 'object') continue
+        const d = dAgrByName.get(text(get(b, 'm_name')).toLowerCase())
+        if (!d) continue
+        const dPosArr = get(d, 'm_pos')
+        const dRotArr = get(d, 'm_quat')
+        if (dPosArr?.kind === 'array') replaceNumbers(get(b, 'm_pos'), list(dPosArr).map((x) => int(donorAgr, x)))
+        if (dRotArr?.kind === 'array') replaceNumbers(get(b, 'm_quat'), list(dRotArr).map((x) => int(donorAgr, x)))
+        const dScale = get(d, 'm_scale')
+        if (dScale?.kind === 'number') b.members.set('m_scale', detached(donorAgr, dScale) as Num)
+      }
+      out = resourceBlock(out, 'AGRP').replace(writeKv3(targetAgr))
+    }
+    return out
+  } catch {
+    return target
+  }
+}

@@ -987,6 +987,8 @@ export interface SupportOperation {
   overlayAnimations?: string[]
   /** Собственная модель выбранного предмета слота сильнее общих pathSwap-замен других предметов */
   primary?: boolean
+  /** Модель-источник idle-позы (refit-версия) для старой модели предмета */
+  poseFrom?: string
 }
 
 export interface SupportEvaluation {
