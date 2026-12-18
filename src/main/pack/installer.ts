@@ -17,7 +17,7 @@ import { bakeIdlePose } from '../game/model-idle-pose'
 import { staticWearableForHost } from '../game/model-static-wearable'
 import { withWearableSkeletons } from '../game/model-wearable-animation'
 import { alignIoBodyToStock } from '../game/model-root-shift'
-import { IO_CORE_MODEL_PATH, IO_OTHER_SKIN_MODELS, prepareIoCoreDonor } from '../game/model-io-core'
+import { IO_CORE_MODEL_PATH, IO_LEGACY_CORE_MODEL_PATH, IO_OTHER_SKIN_MODELS, prepareIoCoreDonor } from '../game/model-io-core'
 import { modelBoneNameMap, remapSnapshotBones } from '../game/model-snapshot-bones'
 import { displacedSequenceNames, numberedAs, withMotionOf } from '../game/model-sequences'
 import { compiledPathFor } from '../catalog/build'
@@ -1007,7 +1007,8 @@ export class PackInstaller {
               if (!donor) throw new Error(`Не удалось прочитать модель для объединения ${mergeSource}`)
               if (entry.kind === 'model') {
                 if (ioCoreOverlay && mergeSource === IO_CORE_MODEL_PATH) {
-                  const prepared = prepareIoCoreDonor(donor, bytes)
+                  const legacyCore = archive.read(IO_LEGACY_CORE_MODEL_PATH) ?? undefined
+                  const prepared = prepareIoCoreDonor(donor, bytes, legacyCore)
                   if (!prepared) throw new Error(`Не удалось подготовить ядро Io для ${mergeSource} в ${target}`)
                   donor = prepared
                 } else {

@@ -21,6 +21,8 @@ import { withBlocks } from './model-merge'
 import { resourceBlock, resourceBlocks } from './resource'
 
 export const IO_CORE_MODEL_PATH = 'models/heroes/wisp/wisp.vmdl_c'
+/** The same stock orb mesh as the older MDAT/MBUF layout (KotL's summoned wisp). */
+export const IO_LEGACY_CORE_MODEL_PATH = 'models/heroes/keeper_of_the_light/kotl_wisp.vmdl_c'
 export const IO_OTHER_SKIN_MODELS = [
   'models/items/io/io_calavera/io_calavera.vmdl_c',
   'models/items/io/dark_carnival_io/dark_carnival_io.vmdl_c'
@@ -177,7 +179,7 @@ function legacyOrbModel(core: Buffer): Buffer | null {
  * The stock Io orb model prepared to merge into another full-body Io skin. Returns null if the
  * core or skin cannot be read.
  */
-export function prepareIoCoreDonor(core: Buffer, skin: Buffer): Buffer | null {
+export function prepareIoCoreDonor(core: Buffer, skin: Buffer, legacyCore?: Buffer): Buffer | null {
   try {
     const skinData = readKv3(resourceBlock(skin, 'DATA').data)
     const root = rootBone(skinData)
@@ -187,9 +189,16 @@ export function prepareIoCoreDonor(core: Buffer, skin: Buffer): Buffer | null {
 
     let out = core
     if (usesLegacyMeshLayout(skin)) {
-      const legacy = legacyOrbModel(core)
-      if (!legacy) return null
-      out = legacy
+      // Prefer the game's own legacy-layout copy of the orb: its MDAT and uncompressed MBUF
+      // are laid out exactly the way the older model loader expects. Rebuilding the modern
+      // buffers is only a fallback if that model is unavailable.
+      if (legacyCore && usesLegacyMeshLayout(legacyCore)) {
+        out = legacyCore
+      } else {
+        const legacy = legacyOrbModel(core)
+        if (!legacy) return null
+        out = legacy
+      }
     }
     // DATA skeleton: both stock orb bones become the skin's root bone, so mergedModel maps them
     // onto the existing host root index and adds no bones.

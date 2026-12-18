@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import { VpkArchive } from '../src/main/game/vpk'
 import { staticWearableForHost } from '../src/main/game/model-static-wearable'
 import { mergedModel } from '../src/main/game/model-merge'
-import { prepareIoCoreDonor, IO_OTHER_SKIN_MODELS } from '../src/main/game/model-io-core'
+import { prepareIoCoreDonor, IO_LEGACY_CORE_MODEL_PATH, IO_OTHER_SKIN_MODELS } from '../src/main/game/model-io-core'
 import { alignIoBodyToStock, IO_ARCANA_FIT_SCALE } from '../src/main/game/model-root-shift'
 import { modelBoneNameMap, remapSnapshotBones } from '../src/main/game/model-snapshot-bones'
 import { bakeIdlePose, idleRootPose } from '../src/main/game/model-idle-pose'
@@ -229,8 +229,9 @@ describe.skipIf(!fs.existsSync(STOCK))('an item with its own skeleton made into 
     for (const skinPath of IO_OTHER_SKIN_MODELS) {
       const skin = read(skinPath)
       const core = read('models/heroes/wisp/wisp.vmdl_c')
+      const legacyCore = read(IO_LEGACY_CORE_MODEL_PATH)
       const before = [...modelBoneNames(skin)]
-      const prepared = prepareIoCoreDonor(core, skin)
+      const prepared = prepareIoCoreDonor(core, skin, legacyCore)
       expect(prepared).not.toBeNull()
       const merged = mergedModel(skin, prepared!)
       expect(merged).not.toBeNull()
@@ -257,8 +258,10 @@ describe.skipIf(!fs.existsSync(STOCK))('an item with its own skeleton made into 
         expect(mbuf.readUInt32LE(0)).toBe(16)
         expect(mbuf.readUInt32LE(4)).toBe(1)
         expect(mbuf.readUInt32LE(12)).toBe(1)
-        // The stock 502-vertex / 1320-index orb: fields, counts and buffer lengths fit the block.
+        // The stock 502-vertex / 1320-index orb in the game's own legacy copy: uncompressed
+        // buffers, the exact sizes the older model loader expects.
         expect(mbuf.readUInt32LE(16)).toBe(502)
+        expect(mbuf.readUInt32LE(16 + 4)).toBe(24)
         expect(mbuf.readUInt32LE(16 + 12)).toBe(4)
         const ibAt = 8 + mbuf.readUInt32LE(8)
         expect(mbuf.readUInt32LE(ibAt)).toBe(1320)
@@ -267,6 +270,8 @@ describe.skipIf(!fs.existsSync(STOCK))('an item with its own skeleton made into 
         const vbRawLen = mbuf.readUInt32LE(16 + 20)
         const ibRawAt = ibAt + 16 + mbuf.readUInt32LE(ibAt + 16)
         const ibRawLen = mbuf.readUInt32LE(ibAt + 20)
+        expect(vbRawLen).toBe(502 * 24)
+        expect(ibRawLen).toBe(1320 * 2)
         expect(vbRawAt + vbRawLen).toBe(ibRawAt)
         expect(ibRawAt + ibRawLen).toBe(mbuf.length)
       } else {

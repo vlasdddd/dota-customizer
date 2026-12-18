@@ -460,6 +460,11 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     const body = plan.files.find((f) => f.target === 'models/heroes/queenofpain/queenofpain.vmdl_c')
     expect(body?.source).toContain('queenofpain_arcana')
     expect(body?.stripActivities).toEqual(expect.arrayContaining(['arcana', 'qop_2022']))
+    // The arcana path swap rewrites the selected 2022 immortal frock to the arcana refit, both
+    // on the stock shoulders slot path (which the game combines) and in the body skeleton overlay.
+    const shoulders = plan.files.find((f) => f.target === 'models/heroes/queenofpain/shoulders.vmdl_c')
+    expect(shoulders?.source).toContain('qop_2022_immortal_arcana_refit')
+    expect(body?.overlayAnimations?.some((s) => s.includes('qop_2022_immortal_arcana_refit'))).toBe(true)
     const plain = archive.read(body!.target)!
     const installed = plannedBodyModel(archive, plain, body!)
     const stock = sequenceFacts(plain)
@@ -472,6 +477,19 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     expect(target('loadout')).toBe('qop_arc_loadout_2022')
     expect(target('loadout_spawn')).toBe('qop_arc_loadout_spawn_2022')
     expect(seq.acts(target('loadout_spawn'))).toContain('ACT_DOTA_SPAWN')
+    // With Bloodfeather Boots selected too, the selected item's refit model wins over the arcana
+    // default black legs path swap, while the refit frock stays on the shoulders slot.
+    const full = planPack([setConfig('queenofpain', 'Queen of Pain', [
+      ['head', '5157', 'Shade of Anguish'],
+      ['shoulder', '23697', 'Bloodfeather Frock'],
+      ['back', '12930', 'Eminence of Ristul'],
+      ['legs', '24100', 'Bloodfeather Boots']
+    ])], data, archive)
+    expect(full.errors).toEqual([])
+    expect(full.files.find((f) => f.target === 'models/heroes/queenofpain/shoulders.vmdl_c')?.source)
+      .toContain('qop_2022_immortal_arcana_refit')
+    expect(full.files.find((f) => f.target === 'models/heroes/queenofpain/queenofpain_legs.vmdl_c')?.source)
+      .toContain('qop_2022_immortal_legs_arcana_refit')
   })
 
   it('Juggernaut Bladeform Legacy: меч на 485, лоадаут, спавн и редкие idle', () => {

@@ -985,6 +985,8 @@ export interface SupportOperation {
   bakeIdlePose?: boolean
   /** Модели-предметы, анимации уникальных костей которых переносятся в модель тела (ANIM/AGRP/скелет) */
   overlayAnimations?: string[]
+  /** Собственная модель выбранного предмета слота сильнее общих pathSwap-замен других предметов */
+  primary?: boolean
 }
 
 export interface SupportEvaluation {
@@ -1339,6 +1341,7 @@ export function evaluateHeroItemSupport(
   }
   // В каталог попадают только предметы с реальными файловыми операциями; для них установка
   // считается полной (все необходимые модели/частицы/эффекты записываются в VPK).
+  for (const op of primaryOps) op.primary = true
   return { level: 'full', operations, notes: [] }
 }
 

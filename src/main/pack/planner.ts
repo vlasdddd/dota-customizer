@@ -156,6 +156,33 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         plans.push({ config, category: config.category, status: 'unsupported', operations: [], warnings: ['Герой отсутствует в текущей версии каталога'], reason: 'Герой не найден в ресурсах игры' })
         continue
       }
+      // A selected cosmetic can have its own model rewritten by another selected item's path
+      // swap (QoP arcana swaps the 2022 immortal frock/boots to their arcana refits). The game
+      // applies those swaps to the equipped item model, so the slot model we force has to use
+      // the swapped source too.
+      const modelSwaps = new Map<string, string>()
+      for (const selection of config.selections) {
+        const apply = data.items[selection.itemId]?.apply
+        for (const swap of apply?.pathSwaps || []) {
+          if (/\.vmdl$/i.test(swap.from) && /\.vmdl$/i.test(swap.to)) {
+            modelSwaps.set(compiledPathFor(swap.from).toLowerCase(), swap.to)
+          }
+        }
+      }
+      const swapModelSource = (raw: string | null | undefined): string | null | undefined => {
+        if (!raw) return raw
+        let current = raw
+        const seen = new Set<string>()
+        for (let i = 0; i < 4; i++) {
+          const key = compiledPathFor(current).toLowerCase()
+          const next = modelSwaps.get(key)
+          if (!next || seen.has(key)) break
+          seen.add(key)
+          current = next
+        }
+        return current
+      }
+
       // Обычные операции выбранных предметов (модели слотов, арканы, призывы, частицы).
       const baseOperations: SupportOperation[] = []
       for (const selection of config.selections) {
@@ -173,12 +200,16 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
           skippedSelections.push(selection.itemId)
           continue
         }
+        const swappedModel = swapModelSource(item.apply.model)
+        const swappedApply = swappedModel && swappedModel !== item.apply.model
+          ? { ...item.apply, model: swappedModel }
+          : item.apply
         // Io renders the hero body under every equipped head skin. A skin forced at the base
         // body path must not also replace shared particle files, or it leaks arcana effects into
         // the other skins; keep model/icon swaps only.
         const evaluatedItem = hero.id === 'wisp'
-          ? { ...item, apply: { ...item.apply, particles: [], particleCombined: [], particleCreate: [], pathSwaps: [] } }
-          : item
+          ? { ...item, apply: { ...swappedApply, particles: [], particleCombined: [], particleCreate: [], pathSwaps: [] } }
+          : { ...item, apply: swappedApply }
         const ev = evaluateHeroItemSupport(archive, hero, slot, evaluatedItem, data.unitModels)
         if (ev.operations.length > 0) baseOperations.push(...ev.operations)
         if (ev.level === 'none') {
@@ -553,6 +584,13 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         uniqueOperations.set(op.target, op)
         continue
       }
+      // A selected wearable's own model (primary) must win over another item's generic pathSwap
+      // that targets the same stock slot path (e.g. QoP arcana's default shoulder/legs swap).
+      if (op.primary && !existing.primary) {
+        uniqueOperations.set(op.target, op)
+        continue
+      }
+      if (existing.primary && !op.primary) continue
       const existingBaseMerge = existing.source === existing.target && !!existing.mergeModels?.length
       const opBaseMerge = op.source === op.target && !!op.mergeModels?.length
       const existingSelfCopy = existing.source === existing.target && !existingBaseMerge
