@@ -463,6 +463,11 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     const shoulders = plan.files.find((f) => f.target === 'models/heroes/queenofpain/shoulders.vmdl_c')
     expect(shoulders?.source).toBe('models/items/queenofpain/qop_2022_immortal/qop_2022_immortal.vmdl_c')
     expect(shoulders?.poseFrom).toBe('models/items/queenofpain/qop_2022_immortal/qop_2022_immortal_arcana_refit.vmdl_c')
+    expect(shoulders?.injectParticles).toBeUndefined()
+    expect(body?.injectParticles).toEqual(expect.arrayContaining([
+      'particles/econ/items/queen_of_pain/qop_2022_immortal/queen_2022_ambient.vpcf',
+      'particles/econ/items/queen_of_pain/qop_2022_immortal/queen_arcana_2022_ambient.vpcf'
+    ]))
     expect(body?.overlayAnimations).toEqual(['models/items/queenofpain/qop_2022_immortal/qop_2022_immortal_arcana_refit.vmdl_c'])
     const plain = archive.read(body!.target)!
     const installed = plannedBodyModel(archive, plain, body!)

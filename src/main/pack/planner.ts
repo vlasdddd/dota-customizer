@@ -392,6 +392,24 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
           animationDonors.push(path)
         }
       }
+      // An ambient particle list attached to a static-baked wearable (QoP's 2022 frock) is
+      // skinned to the frock's named snapshot bones. The baked static wearable only keeps hero
+      // body bones, so attach those particles to the hero body model, which carries the refit
+      // skeleton overlay (and its rest pose matches the baked skirt).
+      const posedWearables = baseOperations.filter((op) => op.kind === 'model' && op.poseFrom && op.injectParticles?.length)
+      if (posedWearables.length > 0) {
+        let bodyOp = baseOperations.find((op) => op.kind === 'model' && op.target === heroBodyTarget)
+        if (!bodyOp && archive.has(heroBodyTarget)) {
+          bodyOp = { target: heroBodyTarget, source: heroBodyTarget, kind: 'model' }
+          baseOperations.push(bodyOp)
+        }
+        if (bodyOp) {
+          for (const op of posedWearables) {
+            bodyOp.injectParticles = [...new Set([...(bodyOp.injectParticles || []), ...(op.injectParticles || [])])]
+            delete op.injectParticles
+          }
+        }
+      }
       if (animationDonors.length > 0) {
         let bodyOp = baseOperations.find((op) => op.kind === 'model' && op.target === heroBodyTarget)
         if (!bodyOp && archive.has(heroBodyTarget)) {
