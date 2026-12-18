@@ -976,7 +976,7 @@ export class PackInstaller {
                   // Modern-layout refit (QoP's 2022 frock on arcana): first rebuild its buffers
                   // as legacy MDAT/MBUF keeping its baked skeleton, then static-bake the refit
                   // geometry onto the hero bones like any other stock wearable.
-                  const legacy = modernStaticWearableForHost(bytes, hostModel, { keepAgrp: true })
+                  const legacy = modernStaticWearableForHost(bytes, hostModel, { keepAgrp: true, preserveRestPose: true })
                   if (legacy !== bytes && resourceBlocks(legacy).some((b) => b.name === 'AGRP')) {
                     const baked = staticWearableForHost(legacy, hostModel, { preserveRestPose: true, allowMultipleMeshes: true })
                     if (baked !== legacy && !resourceBlocks(baked).some((b) => b.name === 'AGRP')) converted = baked

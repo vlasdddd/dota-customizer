@@ -260,6 +260,12 @@ describe.skipIf(!fs.existsSync(STOCK))('an item with its own skeleton made into 
     expect(names).not.toContain('PHYS')
     expect(names).not.toContain('MVTX')
     expect(names).not.toContain('MIDX')
+
+    // Static-baked refit keeps its rest pose so its skeleton's extra bones (and the snapshot
+    // particles skinned to them) match the baked mesh's rest-pose coordinates.
+    const restOut = modernStaticWearableForHost(refit, host, { keepAgrp: true, preserveRestPose: true })
+    expect(resourceBlock(restOut, 'AGRP').data.equals(resourceBlock(refit, 'AGRP').data)).toBe(true)
+    expect(names.some((n) => n === 'AGRP')).toBe(false)
     expect(blocks.filter((b) => b.name === 'MDAT')).toHaveLength(2)
     expect(blocks.filter((b) => b.name === 'MBUF')).toHaveLength(2)
     expect(modelBoneNames(out).size).toBe(modelBoneNames(refit).size)

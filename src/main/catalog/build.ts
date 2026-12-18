@@ -1217,8 +1217,29 @@ export function evaluateHeroItemSupport(
   // 5a. Снимки частиц (particle_snapshot): компилированный .vsnap_c предмета под стоковый путь.
   for (const swap of apply.snapshots) addOp(swap.from, swap.to, 'snapshot')
 
-  // 6. Прямые замены частиц (включая particle_clientside).
-  for (const swap of apply.particles) addOp(swap.from, swap.to, 'particle')
+  // 6. Прямые замены частиц (включая particle_clientside). Shared gameplay/item/status
+  // effects live outside the hero and would leak onto every other hero in the pack (Earthshaker's
+  // arcana `generic_stunned` made Techies' Blast Off stun show his effect), so leave them alone.
+  const sharedParticlePrefixes = [
+    'particles/generic_gameplay/',
+    'particles/items_fx/',
+    'particles/items2_fx/',
+    'particles/status_fx/',
+    'particles/msg_fx/',
+    'particles/ability_modifier_placeholder/',
+    'particles/base_attacks/',
+    'particles/radiant_fx/',
+    'particles/dire_fx/',
+    'particles/siege_fx/'
+  ]
+  const isSharedParticle = (p: string): boolean => {
+    const lower = p.replace(/\\/g, '/').toLowerCase()
+    return sharedParticlePrefixes.some((prefix) => lower.startsWith(prefix))
+  }
+  for (const swap of apply.particles) {
+    if (isSharedParticle(swap.from)) continue
+    addOp(swap.from, swap.to, 'particle')
+  }
 
   // 6a. Иконки способностей, портреты и иконки миникарты.
   for (const picture of apply.pictures) addOp(picture.to, picture.from, 'image')

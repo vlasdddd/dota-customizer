@@ -1397,7 +1397,12 @@ export function withWearableSkeletons(host: Buffer, donors: Buffer[]): Buffer {
       try {
         if (!resourceBlocks(originalDonor).some((b) => b.name === 'DATA')) continue
         const hostBones = modelBoneNames(out)
-        const donor = bakeIdlePose(originalDonor, hostBones)
+        // Modern refits (QoP's 2022 frock) are static-baked in their bind/rest pose and their
+        // snapshot particles are authored on that same rest mesh. Keep the donor's rest pose for
+        // the host's extra bones so particle snapshots line up with the baked skirt; legacy
+        // animated wearables still get their idle-frame rest pose.
+        const isModernRefit = resourceBlocks(originalDonor).some((b) => b.name === 'MVTX' || b.name === 'MIDX')
+        const donor = isModernRefit ? originalDonor : bakeIdlePose(originalDonor, hostBones)
         const donorBones = modelBoneNames(donor)
         if (![...donorBones].some((name) => !hostBones.has(name))) continue
         const hostKv = readKv3(resourceBlock(out, 'DATA').data)

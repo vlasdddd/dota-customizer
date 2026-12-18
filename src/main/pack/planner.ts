@@ -129,6 +129,10 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         }
       }
       for (const swap of item.apply.sounds || []) {
+        // Item sound events (Blink Dagger, etc.) are shared by every hero. Applying a hero
+        // cosmetic's override to them in a pak changes the sound for all heroes, like the shared
+        // particle assets above.
+        if (config.category === 'heroes' && /^DOTA_Item\./i.test(swap.from)) continue
         if (!soundSwaps.some((s) => s.sound === swap.from && s.as === swap.to)) {
           soundSwaps.push({ sound: swap.from, as: swap.to })
         }

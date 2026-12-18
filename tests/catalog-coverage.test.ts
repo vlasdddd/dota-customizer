@@ -500,6 +500,28 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     expect(fullShoulders?.source).toContain('qop_2022_immortal_arcana_refit')
     expect(full.files.find((f) => f.target === 'models/heroes/queenofpain/queenofpain_legs.vmdl_c')?.source)
       .toContain('qop_2022_immortal_legs_arcana_refit')
+    expect(full.files.some((f) => f.target === 'particles/msg_fx/msg_deny.vpcf_c')).toBe(false)
+  })
+
+  it('Earthshaker arcana/totem: shared gameplay items/status particles and item sounds are not overridden', () => {
+    const plan = planPack([setConfig('earthshaker', 'Earthshaker', [
+      ['head', '34382', 'Planetfall - Head'],
+      ['arms', '7293', 'Bracers of the Cavern Luminar'],
+      ['belt', '17857', 'Herald of the Gar Beast - Belt'],
+      ['hero_base', '12692', 'Planetfall']
+    ])], data, archive)
+    expect(plan.errors).toEqual([])
+    const targets = new Set(plan.files.map((f) => f.target))
+    // Techies' Blast Off stun uses generic_stunned; overwriting it globally would show
+    // Earthshaker's arcana stun effect on every hero. Same for shared blink/status null effects.
+    expect(targets.has('particles/generic_gameplay/generic_stunned.vpcf_c')).toBe(false)
+    expect(targets.has('particles/status_fx/status_effect_null.vpcf_c')).toBe(false)
+    expect(targets.has('particles/items_fx/blink_dagger_start.vpcf_c')).toBe(false)
+    expect(targets.has('particles/items_fx/blink_dagger_end.vpcf_c')).toBe(false)
+    // Hero-owned particles are still swapped.
+    expect(targets.has('particles/units/heroes/hero_earthshaker/earthshaker_totem_blur.vpcf_c')).toBe(true)
+    expect(plan.soundSwaps.some((s) => s.sound === 'DOTA_Item.BlinkDagger.Activate')).toBe(false)
+    expect(plan.soundSwaps.some((s) => s.sound === 'Hero_EarthShaker.Totem')).toBe(true)
   })
 
   it('Juggernaut Bladeform Legacy: меч на 485, лоадаут, спавн и редкие idle', () => {

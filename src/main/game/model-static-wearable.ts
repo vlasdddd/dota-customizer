@@ -1264,7 +1264,7 @@ function decodePackedFrame(data: Buffer, at: number): { normal: number[]; tangen
 export function modernStaticWearableForHost(
   model: Buffer,
   host: Buffer | null,
-  options: { keepAgrp?: boolean } = {}
+  options: { keepAgrp?: boolean; preserveRestPose?: boolean } = {}
 ): Buffer {
   if (!host) return model
   const hostBones = modelBoneNames(host)
@@ -1273,7 +1273,10 @@ export function modernStaticWearableForHost(
     const sourceBlocks = resourceBlocks(model)
     if (!sourceBlocks.some((b) => b.name === 'MVTX') || !sourceBlocks.some((b) => b.name === 'MIDX')) return model
     if (!sourceBlocks.some((b) => b.name === 'DATA') || !sourceBlocks.some((b) => b.name === 'CTRL')) return model
-    const baked = bakeIdlePose(model, hostBones)
+    // Refit wearables (QoP's 2022 frock) share their bone rest/snapshot space with their own bind
+    // pose. Keep it when the caller static-bakes the geometry onto the host skeleton, otherwise
+    // the host body's extra snapshot bones and the baked mesh sit in different poses.
+    const baked = options.preserveRestPose ? model : bakeIdlePose(model, hostBones)
     const blocks = resourceBlocks(baked)
     const ctrlKv = readKv3(resourceBlock(baked, 'CTRL').data)
     if (ctrlKv.root.kind !== 'object') return model
