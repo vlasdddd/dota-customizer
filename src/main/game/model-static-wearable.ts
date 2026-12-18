@@ -16,6 +16,7 @@
  * and no ANIM/ASEQ/AGRP/PHYS blocks. The game's model combiner then treats it exactly like the
  * stock static wearables.
  */
+import { MeshoptDecoder } from 'meshoptimizer/decoder'
 import { readKv3, numberOf, setNumber, type Kv3Block, type Kv3Node } from './kv3'
 import { writeKv3 } from './kv3-write'
 import { buildResourceFile, resourceBlock, resourceBlocks } from './resource'
@@ -814,4 +815,170 @@ export function staticWearableForHost(model: Buffer, host: Buffer | null): Buffe
 
 function agrpWorldMatricesFor(bones: AgrpBone[]): Mat[] {
   return agrpWorld(bones)
+}
+
+/** Meshopt decoder is async-initialised once; await before converting modern-layout wearables. */
+export async function prepareModernWearableCodec(): Promise<void> {
+  await MeshoptDecoder.ready
+}
+
+function truthField(node: Kv3Node | undefined): boolean {
+  if (!node) return false
+  if (node.kind === 'other') return node.type === 13 || (node.type === 2 && node.value === 1)
+  if (node.kind === 'number') return node.type === 16 || node.type === 18 || node.type === 27
+  return false
+}
+
+function legacyMbuf(
+  vbCount: number,
+  vbStride: number,
+  fields: Array<{ name: string; semanticIndex: number; format: number; offset: number }>,
+  vbData: Buffer,
+  ibCount: number,
+  ibWidth: number,
+  ibData: Buffer
+): Buffer {
+  const VB_AT = 16
+  const IB_AT = 40
+  const FIELDS_AT = 64
+  const vbRawAt = FIELDS_AT + fields.length * 56
+  const ibRawAt = vbRawAt + vbData.length
+  const mbuf = Buffer.alloc(ibRawAt + ibData.length)
+  mbuf.writeUInt32LE(VB_AT, 0)
+  mbuf.writeUInt32LE(1, 4)
+  mbuf.writeUInt32LE(IB_AT - 8, 8)
+  mbuf.writeUInt32LE(1, 12)
+  mbuf.writeUInt32LE(vbCount, VB_AT)
+  mbuf.writeUInt32LE(vbStride, VB_AT + 4)
+  mbuf.writeUInt32LE(FIELDS_AT - (VB_AT + 8), VB_AT + 8)
+  mbuf.writeUInt32LE(fields.length, VB_AT + 12)
+  mbuf.writeUInt32LE(vbRawAt - (VB_AT + 16), VB_AT + 16)
+  mbuf.writeUInt32LE(vbData.length, VB_AT + 20)
+  fields.forEach((f, k) => {
+    const at = FIELDS_AT + k * 56
+    mbuf.write(f.name.slice(0, 31), at, 'ascii')
+    mbuf.writeUInt32LE(f.semanticIndex, at + 32)
+    mbuf.writeUInt32LE(f.format, at + 36)
+    mbuf.writeUInt32LE(f.offset, at + 40)
+  })
+  mbuf.writeUInt32LE(ibCount, IB_AT)
+  mbuf.writeUInt32LE(ibWidth, IB_AT + 4)
+  mbuf.writeUInt32LE(ibRawAt - (IB_AT + 16), IB_AT + 16)
+  mbuf.writeUInt32LE(ibData.length, IB_AT + 20)
+  vbData.copy(mbuf, vbRawAt)
+  ibData.copy(mbuf, ibRawAt)
+  return mbuf
+}
+
+/**
+ * A modern MVTX/MIDX wearable rebuilt as an old-layout static model with MDAT/MBUF rows, keeping
+ * its own DATA skeleton (baked to the idle pose) and vertex weights. Stock wearable slot paths
+ * are combined by the game's older combiner, which expects MDAT/MBUF rows; a modern submesh put
+ * there is skinned with scrambled bones (QoP's 2022 immortal frock wrapped around the body).
+ * Material references and mesh draw calls are kept; animation/physics blocks are dropped.
+ */
+export function modernStaticWearableForHost(model: Buffer, host: Buffer | null): Buffer {
+  if (!host) return model
+  const hostBones = modelBoneNames(host)
+  if (hostBones.size === 0) return model
+  try {
+    const sourceBlocks = resourceBlocks(model)
+    if (!sourceBlocks.some((b) => b.name === 'MVTX') || !sourceBlocks.some((b) => b.name === 'MIDX')) return model
+    if (!sourceBlocks.some((b) => b.name === 'DATA') || !sourceBlocks.some((b) => b.name === 'CTRL')) return model
+    const baked = bakeIdlePose(model, hostBones)
+    const blocks = resourceBlocks(baked)
+    const ctrlKv = readKv3(resourceBlock(baked, 'CTRL').data)
+    if (ctrlKv.root.kind !== 'object') return model
+    const meshes = get(ctrlKv.root, 'embedded_meshes')
+    if (meshes?.kind !== 'array' || meshes.items.length === 0) return model
+
+    const meshBlocks: Array<{ name: string; data: Buffer }> = []
+    const legacyRows: Kv3Node[] = []
+    for (let meshIndex = 0; meshIndex < meshes.items.length; meshIndex++) {
+      const row = meshes.items[meshIndex]
+      if (row?.kind !== 'object') return model
+      const dataAt = int(ctrlKv, get(row, 'm_nDataBlock'))
+      const vbNode = list(get(row, 'm_vertexBuffers'))[0]
+      const ibNode = list(get(row, 'm_indexBuffers'))[0]
+      if (dataAt < 0 || blocks[dataAt]?.name !== 'MDAT' || !vbNode || !ibNode) return model
+      const vbAt = int(ctrlKv, get(vbNode, 'm_nBlockIndex'))
+      const ibAt = int(ctrlKv, get(ibNode, 'm_nBlockIndex'))
+      const vbBlock = blocks[vbAt]
+      const ibBlock = blocks[ibAt]
+      if (!vbBlock || !ibBlock) return model
+      const vbCount = int(ctrlKv, get(vbNode, 'm_nElementCount'))
+      const vbStride = int(ctrlKv, get(vbNode, 'm_nElementSizeInBytes'))
+      const ibCount = int(ctrlKv, get(ibNode, 'm_nElementCount'))
+      const ibWidth = int(ctrlKv, get(ibNode, 'm_nElementSizeInBytes'))
+      const fields = list(get(vbNode, 'm_inputLayoutFields')).map((f) => ({
+        name: text(get(f, 'm_pSemanticName')),
+        semanticIndex: int(ctrlKv, get(f, 'm_nSemanticIndex')),
+        format: int(ctrlKv, get(f, 'm_Format')),
+        offset: int(ctrlKv, get(f, 'm_nOffset'))
+      }))
+      if (vbCount <= 0 || vbStride <= 0 || ibCount <= 0 || (ibWidth !== 2 && ibWidth !== 4) || fields.length === 0) return model
+      const vbRaw = baked.subarray(vbBlock.at, vbBlock.at + vbBlock.size)
+      const ibRaw = baked.subarray(ibBlock.at, ibBlock.at + ibBlock.size)
+      let vbData: Buffer
+      let ibData: Buffer
+      if (truthField(get(vbNode, 'm_bMeshoptCompressed'))) {
+        vbData = Buffer.alloc(vbCount * vbStride)
+        MeshoptDecoder.decodeVertexBuffer(vbData, vbCount, vbStride, vbRaw)
+      } else {
+        if (vbRaw.length < vbCount * vbStride) return model
+        vbData = Buffer.from(vbRaw.subarray(0, vbCount * vbStride))
+      }
+      if (truthField(get(ibNode, 'm_bMeshoptCompressed'))) {
+        ibData = Buffer.alloc(ibCount * ibWidth)
+        if (truthField(get(ibNode, 'm_bMeshoptIndexSequence'))) {
+          MeshoptDecoder.decodeIndexSequence(ibData, ibCount, ibWidth, ibRaw)
+        } else {
+          MeshoptDecoder.decodeIndexBuffer(ibData, ibCount, ibWidth, ibRaw)
+        }
+      } else {
+        if (ibRaw.length < ibCount * ibWidth) return model
+        ibData = Buffer.from(ibRaw.subarray(0, ibCount * ibWidth))
+      }
+      const mbuf = legacyMbuf(vbCount, vbStride, fields, vbData, ibCount, ibWidth, ibData)
+      const dataBlock = meshBlocks.length
+      meshBlocks.push({ name: 'MDAT', data: baked.subarray(blocks[dataAt].at, blocks[dataAt].at + blocks[dataAt].size) })
+      const vbibBlock = meshBlocks.length
+      meshBlocks.push({ name: 'MBUF', data: mbuf })
+
+      const nameNode = get(row, 'm_Name')
+      const meshName = nameNode?.kind === 'string' ? nameNode.value : ''
+      legacyRows.push({
+        kind: 'object',
+        members: new Map<string, Kv3Node>([
+          ['name', { kind: 'string', value: meshName }],
+          ['mesh_index', scalarNode(meshIndex)],
+          ['data_block', scalarNode(dataBlock)],
+          ['vbib_block', scalarNode(vbibBlock)],
+          ['morph_block', scalarNode(-1)],
+          ['morph_texture', { kind: 'string', value: '' }]
+        ])
+      })
+    }
+    ctrlKv.root.members.set('embedded_meshes', { ...meshes, items: legacyRows })
+    ctrlKv.root.members.delete('embedded_animation')
+    ctrlKv.root.members.delete('embedded_physics')
+    ctrlKv.root.members.delete('pool_size_hint_anim')
+    ctrlKv.root.members.delete('pool_size_hint_physics')
+
+    const outBlocks: Array<{ name: string; data: Buffer }> = [
+      ...meshBlocks,
+      { name: 'CTRL', data: writeKv3(ctrlKv) }
+    ]
+    for (const name of ['RERL', 'RED2']) {
+      const block = blocks.find((b) => b.name === name)
+      if (block) outBlocks.push({ name, data: baked.subarray(block.at, block.at + block.size) })
+    }
+    const dataBlock = blocks.find((b) => b.name === 'DATA')
+    if (!dataBlock) return model
+    outBlocks.push({ name: 'DATA', data: baked.subarray(dataBlock.at, dataBlock.at + dataBlock.size) })
+    const tableStart = 8 + baked.readUInt32LE(8)
+    return buildResourceFile(baked.subarray(0, tableStart), outBlocks)
+  } catch {
+    return model
+  }
 }

@@ -14,16 +14,14 @@ import { withBodygroups, withoutMeshes } from '../game/model-bodygroups'
 import { withoutCloth } from '../game/model-cloth'
 import { withSkin } from '../game/model-skin'
 import { bakeIdlePose } from '../game/model-idle-pose'
-import { staticWearableForHost } from '../game/model-static-wearable'
+import { modernStaticWearableForHost, prepareModernWearableCodec, staticWearableForHost } from '../game/model-static-wearable'
 import { withWearableSkeletons } from '../game/model-wearable-animation'
-import { alignIoBodyToStock } from '../game/model-root-shift'
-import { IO_CORE_MODEL_PATH, IO_LEGACY_CORE_MODEL_PATH, IO_OTHER_SKIN_MODELS, prepareIoCoreDonor } from '../game/model-io-core'
 import { modelBoneNameMap, remapSnapshotBones } from '../game/model-snapshot-bones'
 import { displacedSequenceNames, numberedAs, withMotionOf } from '../game/model-sequences'
 import { compiledPathFor } from '../catalog/build'
 import { asModel } from '../game/model-anim'
 import { renamed } from '../game/resource-rename'
-import { references } from '../game/resource'
+import { references, resourceBlocks } from '../game/resource'
 import { applyWeatherToEntityLump, weatherFallbackType, weatherProfiles } from '../game/map-weather'
 import { WEATHER_TYPE_BY_PARTICLE } from '../game/weather'
 import { buildSoundEntries } from '../game/item-sounds'
@@ -539,6 +537,7 @@ export class PackInstaller {
 
   /** Полная проверка и применение пака: pakNN_dir.vpk для ресурсов и maps/dota.vpk для ландшафта. */
   async install(): Promise<InstallReport> {
+    await prepareModernWearableCodec().catch(() => {})
     const checks: CheckItem[] = []
     const step = (id: string, label: string, status: CheckItem['status'], detail: string): CheckItem => {
       const item: CheckItem = { id, label, status, detail }
@@ -965,15 +964,19 @@ export class PackInstaller {
             // mesh, exactly like the stock static wearables the combiner expects.
             if (entry.bakeHostTarget !== target) {
               const heroSource = planned.get(entry.bakeHostTarget)?.source ?? entry.bakeHostTarget
-              try { bytes = staticWearableForHost(bytes, modelBytes(heroSource)) } catch { /* keep the model as it is */ }
-            }
-          }
-          if (entry.kind === 'model' && target === 'models/heroes/wisp/wisp.vmdl_c'
-            && entry.source === 'models/items/io/io_ti7/io_ti7.vmdl_c') {
-            // Fit the Companion Cube into the stock orb's volume, centred on the stock orb.
-            const stock = archive.read(target)
-            if (stock) {
-              try { bytes = alignIoBodyToStock(bytes, stock) } catch { /* keep the model as it is */ }
+              const hostModel = modelBytes(heroSource)
+              try {
+                let converted = staticWearableForHost(bytes, hostModel)
+                // A modern-layout submesh cannot go under a stock wearable path as-is: the
+                // game's combiner scrambles its bones. Rebuild it as an old-layout static mesh.
+                if (target.startsWith('models/heroes/')
+                  && resourceBlocks(converted).some((b) => b.name === 'AGRP')
+                  && resourceBlocks(bytes).some((b) => b.name === 'MVTX')) {
+                  const modern = modernStaticWearableForHost(bytes, hostModel)
+                  if (modern !== bytes && !resourceBlocks(modern).some((b) => b.name === 'AGRP')) converted = modern
+                }
+                bytes = converted
+              } catch { /* keep the model as it is */ }
             }
           }
           if (entry.kind === 'model' && entry.skin > 0) {
@@ -996,26 +999,14 @@ export class PackInstaller {
             }
           }
           if (entry.kind === 'model' && entry.mergeModels.length > 0) {
-            const ioCoreOverlay = (IO_OTHER_SKIN_MODELS as readonly string[]).includes(target)
-              && entry.mergeModels.includes(IO_CORE_MODEL_PATH)
-            // The stock core is read from the game archive, never from the replaced base body.
-            const donors = ioCoreOverlay
-              ? [IO_CORE_MODEL_PATH]
-              : [...new Set(entry.mergeModels.map((m) => planned.get(m)?.source ?? m))]
+            const donors = [...new Set(entry.mergeModels.map((m) => planned.get(m)?.source ?? m))]
             for (const mergeSource of donors) {
               let donor = archive.read(mergeSource)
               if (!donor) throw new Error(`Не удалось прочитать модель для объединения ${mergeSource}`)
               if (entry.kind === 'model') {
-                if (ioCoreOverlay && mergeSource === IO_CORE_MODEL_PATH) {
-                  const legacyCore = archive.read(IO_LEGACY_CORE_MODEL_PATH) ?? undefined
-                  const prepared = prepareIoCoreDonor(donor, bytes, legacyCore)
-                  if (!prepared) throw new Error(`Не удалось подготовить ядро Io для ${mergeSource} в ${target}`)
-                  donor = prepared
-                } else {
-                  // A merged donor (second wearable, or a slot with no stock path) also loses its
-                  // own clips: pose its bones absent from the host by its idle first frame.
-                  try { donor = bakeIdlePose(donor, modelBoneNames(bytes)) } catch { /* as it is */ }
-                }
+                // A merged donor (second wearable, or a slot with no stock path) also loses its
+                // own clips: pose its bones absent from the host by its idle first frame.
+                try { donor = bakeIdlePose(donor, modelBoneNames(bytes)) } catch { /* as it is */ }
               }
               if (entry.skin > 0) {
                 try { donor = withSkin(donor, entry.skin) ?? donor } catch { /* без набора материалов — как есть */ }

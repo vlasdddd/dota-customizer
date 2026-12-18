@@ -4,7 +4,6 @@ import { baseSlotKey, compiledPathFor, evaluateCategoryItemSupport, evaluateHero
 import { hasAnimatedWearableTracks } from '../game/model-wearable-animation'
 import { staticWearableForHost } from '../game/model-static-wearable'
 import { resourceBlocks } from '../game/resource'
-import { IO_ARCANA_MODEL, IO_CORE_MODEL_PATH, IO_OTHER_SKIN_MODELS } from '../game/model-io-core'
 import { dragsCloth } from '../game/model-cloth'
 import type { BodygroupRule, CatalogData } from '../catalog/types'
 import type { VpkArchive } from '../game/vpk'
@@ -241,19 +240,6 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
           return
         }
         baseOperations.push({ target, source: invisible, kind: 'model' })
-      }
-
-      // Io draws the hero body under every equipped head skin. When the arcana is forced at the
-      // base path, the other full-body skins get the stock opaque orb merged onto their own root
-      // bone, so the normal orb core hides the fitted arcana and those skins stay clean.
-      if (hero.id === 'wisp') {
-        const bodySource = baseOperations.find((op) => op.kind === 'model' && op.target === heroBodyTarget)?.source
-        if (bodySource === IO_ARCANA_MODEL) {
-          for (const target of IO_OTHER_SKIN_MODELS) {
-            if (!archive.has(target) || baseOperations.some((op) => op.target === target)) continue
-            baseOperations.push({ target, source: target, kind: 'model', mergeModels: [IO_CORE_MODEL_PATH] })
-          }
-        }
       }
 
       // Slots of the hero that combine a model with the hero body, and which catalog item models

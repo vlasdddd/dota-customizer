@@ -1,12 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import { VpkArchive } from '../src/main/game/vpk'
-import { staticWearableForHost } from '../src/main/game/model-static-wearable'
+import { modernStaticWearableForHost, prepareModernWearableCodec, staticWearableForHost } from '../src/main/game/model-static-wearable'
 import { mergedModel } from '../src/main/game/model-merge'
-import { prepareIoCoreDonor, IO_LEGACY_CORE_MODEL_PATH, IO_OTHER_SKIN_MODELS } from '../src/main/game/model-io-core'
-import { alignIoBodyToStock, IO_ARCANA_FIT_SCALE } from '../src/main/game/model-root-shift'
 import { modelBoneNameMap, remapSnapshotBones } from '../src/main/game/model-snapshot-bones'
-import { bakeIdlePose, idleRootPose } from '../src/main/game/model-idle-pose'
+import { bakeIdlePose } from '../src/main/game/model-idle-pose'
 import { modelBoneNames } from '../src/main/game/model-attachments'
 import { readKv3, numberOf } from '../src/main/game/kv3'
 import { references, resourceBlock, resourceBlocks } from '../src/main/game/resource'
@@ -225,79 +223,36 @@ describe.skipIf(!fs.existsSync(STOCK))('an item with its own skeleton made into 
     }
   }, 60000)
 
-  it('Io other skins receive the stock opaque orb merged onto their existing root bone', () => {
-    for (const skinPath of IO_OTHER_SKIN_MODELS) {
-      const skin = read(skinPath)
-      const core = read('models/heroes/wisp/wisp.vmdl_c')
-      const legacyCore = read(IO_LEGACY_CORE_MODEL_PATH)
-      const before = [...modelBoneNames(skin)]
-      const prepared = prepareIoCoreDonor(core, skin, legacyCore)
-      expect(prepared).not.toBeNull()
-      const merged = mergedModel(skin, prepared!)
-      expect(merged).not.toBeNull()
-      expect([...modelBoneNames(merged!)]).toEqual(before)
-      const allBlocks = resourceBlocks(merged!)
-      const mdats = allBlocks.filter((b) => b.name === 'MDAT')
-      expect(mdats).toHaveLength(3)
-      const last = mdats[2]
-      const kv = readKv3(merged!.subarray(last.at, last.at + last.size))
-      const orbBones = list(get(get(kv.root, 'm_skeleton'), 'm_bones'))
-      expect(orbBones).toHaveLength(1)
-      expect(text(get(orbBones[0], 'm_boneName'))).toBe(before[0])
-      expect(references(merged!)).toEqual(expect.arrayContaining(['materials/models/heroes/io/io_color.vmat']))
-      const ctrl = readKv3(resourceBlock(merged!, 'CTRL').data)
-      const rows = list(get(ctrl.root, 'embedded_meshes'))
-      if (skinPath.endsWith('io_calavera.vmdl_c')) {
-        // Altar Ball is an older MDAT/MBUF model: the added orb has to be an older-layout row
-        // and MBUF block too, or the game's older loader drops the whole model.
-        expect(allBlocks.map((b) => b.name)).not.toContain('MVTX')
-        expect(allBlocks.map((b) => b.name)).not.toContain('MIDX')
-        expect(rows.every((r) => get(r, 'mesh_index')?.kind === 'number' && get(r, 'vbib_block')?.kind === 'number')).toBe(true)
-        const mbufBlock = allBlocks.filter((b) => b.name === 'MBUF').at(-1)!
-        const mbuf = merged!.subarray(mbufBlock.at, mbufBlock.at + mbufBlock.size)
-        expect(mbuf.readUInt32LE(0)).toBe(16)
-        expect(mbuf.readUInt32LE(4)).toBe(1)
-        expect(mbuf.readUInt32LE(12)).toBe(1)
-        // The stock 502-vertex / 1320-index orb in the game's own legacy copy: uncompressed
-        // buffers, the exact sizes the older model loader expects.
-        expect(mbuf.readUInt32LE(16)).toBe(502)
-        expect(mbuf.readUInt32LE(16 + 4)).toBe(24)
-        expect(mbuf.readUInt32LE(16 + 12)).toBe(4)
-        const ibAt = 8 + mbuf.readUInt32LE(8)
-        expect(mbuf.readUInt32LE(ibAt)).toBe(1320)
-        expect(mbuf.readUInt32LE(ibAt + 4)).toBe(2)
-        const vbRawAt = 16 + 16 + mbuf.readUInt32LE(16 + 16)
-        const vbRawLen = mbuf.readUInt32LE(16 + 20)
-        const ibRawAt = ibAt + 16 + mbuf.readUInt32LE(ibAt + 16)
-        const ibRawLen = mbuf.readUInt32LE(ibAt + 20)
-        expect(vbRawLen).toBe(502 * 24)
-        expect(ibRawLen).toBe(1320 * 2)
-        expect(vbRawAt + vbRawLen).toBe(ibRawAt)
-        expect(ibRawAt + ibRawLen).toBe(mbuf.length)
-      } else {
-        expect(rows.every((r) => get(r, 'm_nMeshIndex')?.kind === 'number')).toBe(true)
-        expect(allBlocks.map((b) => b.name)).toEqual(expect.arrayContaining(['MVTX', 'MIDX']))
-      }
-    }
-  }, 60000)
-
-  it('Io arcana is scaled and centred inside the stock Io orb so other skins hide it', () => {
-    const stock = read('models/heroes/wisp/wisp.vmdl_c')
-    const arcana = read('models/items/io/io_ti7/io_ti7.vmdl_c')
-    const out = alignIoBodyToStock(arcana, stock)
-    expect(out).not.toBe(arcana)
-    const stockIdle = idleRootPose(stock)!
-    const before = idleRootPose(arcana)!
-    const after = idleRootPose(out)!
-    // The animated idle root is moved onto the stock orb's root (z ~ 130.5).
-    expect(stockIdle.position[2]).toBeCloseTo(130.5, 1)
-    expect(before.position[2]).toBeGreaterThan(135)
-    expect(after.position[2]).toBeCloseTo(stockIdle.position[2], 1)
-    // Root scale fits the card corners inside the 51-unit stock orb (idle radius ~55 -> ~43).
-    const agrp = readKv3(resourceBlock(out, 'AGRP').data)
-    const root = list(get(get(agrp.root, 'm_decodeKey'), 'm_boneArray'))[0]
-    expect(num(agrp, get(root, 'm_scale'))).toBeCloseTo(IO_ARCANA_FIT_SCALE, 3)
-    // Validation: transformed idle root is still read by the animation reader and stays finite.
-    expect(after.position.every(Number.isFinite)).toBe(true)
+  it('QoP refit frock: modern MVTX/MIDX wearable is rebuilt as legacy MDAT/MBUF static model', async () => {
+    await prepareModernWearableCodec()
+    const host = read('models/items/queenofpain/queenofpain_arcana/queenofpain_arcana.vmdl_c')
+    const refit = read('models/items/queenofpain/qop_2022_immortal/qop_2022_immortal_arcana_refit.vmdl_c')
+    const out = modernStaticWearableForHost(refit, host)
+    expect(out).not.toBe(refit)
+    const blocks = resourceBlocks(out)
+    const names = blocks.map((b) => b.name)
+    expect(names).not.toContain('AGRP')
+    expect(names).not.toContain('ANIM')
+    expect(names).not.toContain('PHYS')
+    expect(names).not.toContain('MVTX')
+    expect(names).not.toContain('MIDX')
+    expect(blocks.filter((b) => b.name === 'MDAT')).toHaveLength(2)
+    expect(blocks.filter((b) => b.name === 'MBUF')).toHaveLength(2)
+    expect(modelBoneNames(out).size).toBe(modelBoneNames(refit).size)
+    const ctrl = readKv3(resourceBlock(out, 'CTRL').data)
+    const rows = list(get(ctrl.root, 'embedded_meshes'))
+    expect(rows).toHaveLength(2)
+    expect(rows.every((r) => get(r, 'mesh_index')?.kind === 'number' && get(r, 'vbib_block')?.kind === 'number')).toBe(true)
+    // The LOD0 MBUF carries the decoded (uncompressed) 10652-vertex / 47724-index buffer.
+    const mbufBlock = blocks.filter((b) => b.name === 'MBUF')[0]
+    const mbuf = out.subarray(mbufBlock.at, mbufBlock.at + mbufBlock.size)
+    expect(mbuf.readUInt32LE(16)).toBe(10652)
+    expect(mbuf.readUInt32LE(16 + 4)).toBe(28)
+    expect(mbuf.readUInt32LE(16 + 12)).toBe(5)
+    expect(mbuf.readUInt32LE(16 + 20)).toBe(10652 * 28)
+    const ibAt = 8 + mbuf.readUInt32LE(8)
+    expect(mbuf.readUInt32LE(ibAt)).toBe(47724)
+    expect(mbuf.readUInt32LE(ibAt + 4)).toBe(2)
+    expect(mbuf.readUInt32LE(ibAt + 20)).toBe(47724 * 2)
   }, 60000)
 })
