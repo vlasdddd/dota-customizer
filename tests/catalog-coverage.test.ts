@@ -537,8 +537,13 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     expect(targets.has('particles/status_fx/status_effect_null.vpcf_c')).toBe(false)
     expect(targets.has('particles/items_fx/blink_dagger_start.vpcf_c')).toBe(false)
     expect(targets.has('particles/items_fx/blink_dagger_end.vpcf_c')).toBe(false)
-    // Hero-owned particles are still swapped.
+    // Hero-owned particles are still swapped, except Earthshaker's empty Enchant Totem hook
+    // placeholders also played by Techies Blast Off! (cast / landing impact).
     expect(targets.has('particles/units/heroes/hero_earthshaker/earthshaker_totem_blur.vpcf_c')).toBe(true)
+    expect(targets.has('particles/units/heroes/hero_earthshaker/earthshaker_totem_buff.vpcf_c')).toBe(true)
+    expect(targets.has('particles/units/heroes/hero_earthshaker/earthshaker_totem_leap_blur.vpcf_c')).toBe(true)
+    expect(targets.has('particles/units/heroes/hero_earthshaker/earthshaker_totem_cast.vpcf_c')).toBe(false)
+    expect(targets.has('particles/units/heroes/hero_earthshaker/earthshaker_totem_blur_impact.vpcf_c')).toBe(true)
     expect(plan.soundSwaps.some((s) => s.sound === 'DOTA_Item.BlinkDagger.Activate')).toBe(false)
     expect(plan.soundSwaps.some((s) => s.sound === 'Hero_EarthShaker.Totem')).toBe(true)
   })

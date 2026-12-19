@@ -1236,6 +1236,11 @@ export function evaluateHeroItemSupport(
   ]
   const isSharedParticle = (p: string): boolean => {
     const lower = p.replace(/\\/g, '/').toLowerCase()
+    // Techies' Blast Off! uses Earthshaker's Enchant Totem cast hook path
+    // (earthshaker_totem_cast.vpcf, visible in client/server engine tables). In stock it is an
+    // empty placeholder; overriding it globally leaks Earthshaker's immortal/arcana cast effect
+    // onto Techies. Leave that hook stock.
+    if (lower === 'particles/units/heroes/hero_earthshaker/earthshaker_totem_cast.vpcf') return true
     return sharedParticlePrefixes.some((prefix) => lower.startsWith(prefix))
   }
   for (const swap of apply.particles) {
