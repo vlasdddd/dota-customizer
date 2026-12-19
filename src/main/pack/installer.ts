@@ -132,6 +132,77 @@ const COMBINE_MARK = '// Dota Customizer: не объединять модели
 const COMBINE_LINE = 'dota_combine_models 0'
 
 /** Добавляет/убирает нашу пару строк в autoexec.cfg, сохраняя остальные строки пользователя. */
+
+/**
+ * Break particle recursion through stock child particles.
+ *
+ * A replacement particle can call a stock child that references the replaced stock path again
+ * (Pudge arcana Dismember -> parent_a -> pudge_dismember_null). With the stock placeholder
+ * overwritten by the arcana parent this becomes an infinite loop and the effect never plays.
+ * Find every reachable particle that points back at the target: point the target's own links at
+ * a frozen stock copy, and install rewritten copies of the intermediate children that link back.
+ */
+export function breakParticleCycles(
+  target: string,
+  bytes: Buffer,
+  archive: { read(p: string): Buffer | null },
+  extraEntries: Map<string, VpkWriteEntry>
+): Buffer {
+  const targetNoC = target.replace(/_c$/i, '').toLowerCase()
+  const targetKey = target.toLowerCase()
+  const safeRefs = (buf: Buffer): string[] => {
+    try { return references(buf) } catch { return [] }
+  }
+  const refNoC = (ref: string): string => ref.replace(/_c$/i, '').toLowerCase()
+  const isParticleRef = (ref: string): boolean => /\.vpcf$/i.test(ref.replace(/_c$/i, ''))
+  const startRefs = safeRefs(bytes)
+  const direct = startRefs.some((ref) => refNoC(ref) === targetNoC)
+  const holders = new Map<string, { path: string; data: Buffer }>()
+  const seen = new Set<string>([targetKey])
+  const queue: Array<{ path: string; depth: number }> = []
+  for (const ref of startRefs) {
+    if (!isParticleRef(ref) || refNoC(ref) === targetNoC) continue
+    queue.push({ path: compiledPathFor(ref), depth: 1 })
+  }
+  let visited = 0
+  while (queue.length > 0 && visited < 256) {
+    const { path: childPath, depth } = queue.shift()!
+    const key = childPath.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    const data = archive.read(childPath)
+    if (!data) continue
+    visited++
+    const refs = safeRefs(data)
+    if (refs.some((ref) => refNoC(ref) === targetNoC)) holders.set(key, { path: childPath, data })
+    if (depth >= 10) continue
+    for (const ref of refs) {
+      if (!isParticleRef(ref) || refNoC(ref) === targetNoC) continue
+      const next = compiledPathFor(ref)
+      if (!seen.has(next.toLowerCase())) queue.push({ path: next, depth: depth + 1 })
+    }
+  }
+  if (!direct && holders.size === 0) return bytes
+  const stock = archive.read(target)
+  if (!stock) throw new Error(`Не найден исходный ресурс для заморозки: ${target}`)
+  const hash = crypto.createHash('sha1').update(target.toLowerCase()).digest('hex').slice(0, 10)
+  const base = path.posix.basename(targetNoC)
+  const frozenRef = `particles/dc_frozen/${hash}_${base}`
+  const frozenCompiled = `${frozenRef}_c`
+  if (!extraEntries.has(frozenCompiled.toLowerCase())) {
+    extraEntries.set(frozenCompiled.toLowerCase(), { path: frozenCompiled, data: stock })
+  }
+  const rewrite = (buf: Buffer): Buffer => renamed(buf, (value) => {
+    if (refNoC(value) !== targetNoC) return undefined
+    return /_c$/i.test(value) ? `${frozenRef}_c` : frozenRef
+  })
+  bytes = rewrite(bytes)
+  for (const holder of holders.values()) {
+    extraEntries.set(holder.path.toLowerCase(), { path: holder.path, data: rewrite(holder.data) })
+  }
+  return bytes
+}
+
 export function withRingLine(text: string, on: boolean): string {
   const eol = text.includes('\r\n') ? '\r\n' : '\n'
   const lines = text.split(/\r?\n/)
@@ -1052,30 +1123,12 @@ export class PackInstaller {
               bytes = withBodygroups(bytes, entry.bodygroups) ?? bytes
             } catch { /* модель без групп частей остаётся как есть */ }
           }
-          // Частица-обёртка (например, эффект Desolation или объединённый эффект арканы) может
-          // ссылаться дочерней частицей на тот же стоковый путь, под который мы её кладём.
-          // Без перенаправления получилась бы бесконечная рекурсия и атака пропадала/ломалась.
+          // A replacement particle can reach the stock path it replaced through a chain of stock
+          // child particles (Pudge arcana Dismember -> parent_a -> stock placeholder). Redirect
+          // every edge back to the target to a frozen stock copy so the recursion does not eat
+          // the effect before its chains/models can spawn.
           if (entry.kind === 'particle') {
-            const targetNoC = target.replace(/_c$/i, '').toLowerCase()
-            let selfReferenced = false
-            try {
-              selfReferenced = references(bytes).some((r) => r.replace(/_c$/i, '').toLowerCase() === targetNoC)
-            } catch { /* частица без RERL — проверять нечего */ }
-            if (selfReferenced) {
-              const hash = crypto.createHash('sha1').update(target.toLowerCase()).digest('hex').slice(0, 10)
-              const base = path.posix.basename(targetNoC)
-              const frozenRef = `particles/dc_frozen/${hash}_${base}`
-              const frozenCompiled = `${frozenRef}_c`
-              if (!frozenEntries.has(frozenCompiled)) {
-                const stock = archive.read(target)
-                if (!stock) throw new Error(`Не удалось прочитать стоковую частицу ${target}`)
-                frozenEntries.set(frozenCompiled, { path: frozenCompiled, data: stock })
-              }
-              bytes = renamed(bytes, (s) => {
-                if (s.replace(/_c$/i, '').toLowerCase() !== targetNoC) return undefined
-                return /_c$/i.test(s) ? `${frozenRef}_c` : frozenRef
-              })
-            }
+            bytes = breakParticleCycles(target, bytes, archive, frozenEntries)
           }
           if (entry.kind === 'model' && entry.stripCloth) {
             try { bytes = withoutCloth(bytes) } catch { /* модель без читаемого PHYS остаётся как есть */ }
@@ -1169,7 +1222,11 @@ export class PackInstaller {
           }
           entries.push({ path: target, data: bytes })
         }
-        for (const frozen of frozenEntries.values()) entries.push(frozen)
+        const frozenPaths = new Set([...frozenEntries.values()].map((e) => e.path.toLowerCase()))
+        const finalEntries = entries.filter((e) => !frozenPaths.has(e.path.toLowerCase()))
+        for (const frozen of frozenEntries.values()) finalEntries.push(frozen)
+        entries.length = 0
+        entries.push(...finalEntries)
         for (const [snapshotPath, data] of patchedSnapshots) {
           if (!entries.some((e) => e.path.toLowerCase() === snapshotPath.toLowerCase())) {
             entries.push({ path: snapshotPath, data })

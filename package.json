@@ -1,6 +1,6 @@
 {
   "name": "dota-customizer",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Dota Customizer — настольный менеджер косметических модификаций Dota 2",
   "main": "./out/main/index.js",
   "author": "Dota Customizer",

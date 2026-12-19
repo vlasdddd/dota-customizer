@@ -488,18 +488,75 @@ function blockIndexAt(kv: Kv3Block, obj: Kv3Node | undefined, key: string): numb
   return n?.kind === 'number' ? Math.trunc(int(kv, n)) : -1
 }
 
+function renameStringValue(node: Kv3Node, fromLower: string, to: string): void {
+  if (node.kind === 'string') {
+    if (node.value.toLowerCase() === fromLower) node.value = to
+    return
+  }
+  if (node.kind === 'array') {
+    for (const item of node.items) renameStringValue(item, fromLower, to)
+    return
+  }
+  if (node.kind === 'object') {
+    for (const value of node.members.values()) renameStringValue(value, fromLower, to)
+  }
+}
+
+/** Rename a bone in every block of a legacy model that names skeleton bones. */
+function renameBoneInModel(model: Buffer, from: string, to: string): Buffer {
+  const fromLower = from.toLowerCase()
+  let out = model
+  for (const name of ['DATA', 'AGRP', 'MDAT']) {
+    const count = resourceBlocks(out).filter((b) => b.name === name).length
+    for (let nth = 0; nth < count; nth++) {
+      try {
+        const kv = readKv3(resourceBlock(out, name, nth).data)
+        renameStringValue(kv.root, fromLower, to)
+        out = resourceBlock(out, name, nth).replace(writeKv3(kv))
+      } catch { /* leave this block untouched */ }
+    }
+  }
+  return out
+}
+
+/**
+ * Pudge's Golden Ripper's Reel (harpoon_hook) gives its hand hook the same bone name (hh_base)
+ * that the arcana hero body animates for its back hook/chains. Combined under the default hook
+ * path, the hook mesh would follow the arcana back-hook motion and hang far below the hand.
+ * Bake the item's own idle local pose onto that hook subtree and rename its base bone so the
+ * static bake binds the hook to the arm's weapon bone, which carries the same right-hand motion
+ * as the item's own clips.
+ */
+function rebindPudgeHookForHost(model: Buffer, hostBones: ReadonlySet<string>): Buffer {
+  if (!hostBones.has('hh_base') || !hostBones.has('weapon_rt_1')) return model
+  const ownBones = modelBoneNames(model)
+  if (!ownBones.has('hh_base') || !ownBones.has('hh_base_bot') || !ownBones.has('hh_pronga_01')) return model
+  const withoutHookBase = new Set(hostBones)
+  withoutHookBase.delete('hh_base')
+  const posed = bakeIdlePose(model, withoutHookBase)
+  return renameBoneInModel(posed, 'hh_base', 'pudge_hook_base')
+}
+
 function staticWearableSingleMesh(model: Buffer, host: Buffer | null, preserveRestPose = false): Buffer {
   if (!host) return model
   const hostBones = modelBoneNames(host)
   if (hostBones.size === 0) return model
-  // Bake the item's idle first frame into its unique bone rest transforms. The AGRP bone array
-  // then holds the local transforms of the pose we want the item to have in the hero's rest state.
-  let baked: Buffer = model
+  let source = model
   if (!preserveRestPose) {
     try {
-      baked = bakeIdlePose(model, hostBones)
+      source = rebindPudgeHookForHost(model, hostBones)
     } catch {
-      baked = model
+      source = model
+    }
+  }
+  // Bake the item's idle first frame into its unique bone rest transforms. The AGRP bone array
+  // then holds the local transforms of the pose we want the item to have in the hero's rest state.
+  let baked: Buffer = source
+  if (!preserveRestPose) {
+    try {
+      baked = bakeIdlePose(source, hostBones)
+    } catch {
+      baked = source
     }
   }
   const bakedBones = modelBoneNames(baked)
