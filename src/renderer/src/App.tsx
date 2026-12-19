@@ -158,7 +158,7 @@ export default function App(): JSX.Element {
       const b = await window.dota.rescan()
       setBoot(b)
       void refreshFavorites()
-      toast('success', 'Каталог обновлён', `${b.catalog?.heroCount ?? 0} героев · ${b.catalog?.itemCount.toLocaleString('ru-RU') ?? 0} записей из файлов игры`)
+      toast('success', 'Каталог обновлён', `${b.catalog?.heroCount ?? 0} героев · ${b.catalog?.itemCount.toLocaleString('ru-RU') ?? 0} записей каталога`)
     } catch (error) {
       toast('error', 'Не удалось пересканировать ресурсы', errorText(error))
     } finally {
@@ -228,7 +228,7 @@ export default function App(): JSX.Element {
       const state = await window.dota.getPackState()
       setBoot((prev) => (prev ? { ...prev, pack: state } : prev))
       if (removed) {
-        if (state.installed) toast('info', 'Конфигурация удалена', 'Пак в игре не изменился — загрузите пак заново, чтобы обновить VPK.')
+        if (state.installed) toast('info', 'Конфигурация удалена', 'Пак в игре не изменился — загрузите пак заново, чтобы обновить изменения.')
         else toast('success', 'Конфигурация удалена из пака')
       }
     } catch (error) {

@@ -273,7 +273,7 @@ export class CatalogService {
         if (!item) continue
         const ev = evaluateHeroItemSupport(archive, hero, slot, item, data.unitModels)
         const note = ev.level === 'full'
-          ? slot.id.startsWith('summon') ? 'Модель призыва заменяется в VPK' : 'Модель и частицы заменяются в VPK'
+          ? slot.id.startsWith('summon') ? 'Модель призыва подключается в игру' : 'Модель и эффекты подключаются в игру'
           : ev.level === 'partial' ? ev.notes.join(' · ') : ev.notes[0] || 'Файловая установка недоступна'
         items.push(makeItemSummary(item, {
           installable: ev.level,
@@ -339,10 +339,10 @@ export class CatalogService {
       if (!item) continue
       const ev = evaluateCategoryItemSupport(archive, categoryId, item, data.unitModels, Object.values(data.items))
       const note = ev.level === 'full'
-        ? (categoryId === 'terrains' ? 'Карта ландшафта устанавливается как maps/dota.vpk'
-          : categoryId === 'weather' ? 'Погодная частица и профили света записываются в VPK карты; soundscape не меняется'
-            : categoryId === 'attack-effects' || categoryId === 'other-effects' ? 'Замена частиц через VPK'
-              : def.installable ? 'Модели и частицы заменяются в VPK' : def.supportNote)
+        ? (categoryId === 'terrains' ? 'Ландшафт подключается вместе с навигацией'
+          : categoryId === 'weather' ? 'Погода и настройки света и тумана карты; звуки игры не меняются'
+            : categoryId === 'attack-effects' || categoryId === 'other-effects' ? 'Эффект подключается в игру'
+              : def.installable ? 'Косметика подключается в игру' : def.supportNote)
         : ev.level === 'partial'
           ? ev.notes.join(' · ')
           : def.installable ? (ev.notes[0] || 'Установка недоступна') : def.supportNote
@@ -375,8 +375,8 @@ export class CatalogService {
       return makeItemSummary(item, {
         installable: ev.level,
         supportNote: ev.level === 'full'
-          ? cat === 'weather' ? 'Погодная частица и профили света записываются в VPK карты; soundscape не меняется'
-            : def.installable && cat !== 'attack-effects' && cat !== 'other-effects' ? 'Ресурсы заменяются в VPK' : 'Замена частиц через VPK'
+          ? cat === 'weather' ? 'Погода и настройки света и тумана карты; звуки игры не меняются'
+            : def.installable && cat !== 'attack-effects' && cat !== 'other-effects' ? 'Косметика подключается в игру' : 'Эффект подключается в игру'
           : ev.level === 'partial' ? ev.notes.join(' · ') : def.installable ? ev.notes[0] || 'Установка недоступна' : def.supportNote,
         ...this.categoryContext(item, cat)
       })
@@ -389,7 +389,7 @@ export class CatalogService {
       const ev = evaluateHeroItemSupport(this.archive, hero, slot, item, this.data.unitModels)
       return makeItemSummary(item, {
         installable: ev.level,
-        supportNote: ev.level === 'full' ? 'Модель и частицы заменяются в VPK' : ev.notes.join(' · ') || 'Установка недоступна',
+        supportNote: ev.level === 'full' ? 'Модель и эффекты подключаются в игру' : ev.notes.join(' · ') || 'Установка недоступна',
         heroId: hero.id,
         heroName: hero.name,
         slot: slot.id,

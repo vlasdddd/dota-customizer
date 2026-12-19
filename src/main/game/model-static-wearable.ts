@@ -274,7 +274,7 @@ function readDataSkeleton(model: Buffer): SkeletonInfo | null {
 
 // ---------------------------------------------------------------------------------------------
 // Old packed normal/tangent bytes (dxgi 28). The engine repacks these four bytes as it loads; we
-// decode them with the same mapping D2MM's renderer uses and encode a transformed direction back.
+// decode them with the standard packed-frame mapping and encode a transformed direction back.
 
 function direction(x0: number, y0: number): { v: number[]; spare: boolean } {
   const half = (v: number): [number, boolean, boolean] => {

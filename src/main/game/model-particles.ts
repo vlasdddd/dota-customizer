@@ -141,7 +141,7 @@ export function particleWrapper(template: Buffer, children: string[]): Buffer | 
     const red2 = rawBlocks.find((b) => b.name === 'RED2')
     const tableStart = 8 + template.readUInt32LE(8)
     const header = template.subarray(0, tableStart)
-    // Same block order as Valve/D2MM compiled particles: RERL, RED2, DATA.
+    // Same block order as compiled Source 2 particles: RERL, RED2, DATA.
     return buildResourceFile(header, [
       { name: 'RERL', data: encodeReferences(refs) },
       ...(red2 ? [{ name: 'RED2', data: template.subarray(red2.at, red2.at + red2.size) }] : []),

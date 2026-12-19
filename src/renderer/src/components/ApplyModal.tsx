@@ -99,7 +99,7 @@ export function ApplyModal({
           <ArrowLeft className="h-4 w-4" /> Вернуться к редактированию
         </button>
         <button type="button" onClick={onConfirm} disabled={saving} className="btn btn-primary btn-lg min-w-[212px]">
-          {saving ? <Spinner className="text-[#1c0d07]" /> : existing ? <CheckCircle2 className="h-[18px] w-[18px]" strokeWidth={2.4} /> : <PackagePlus className="h-[18px] w-[18px]" strokeWidth={2.4} />}
+          {saving ? <Spinner className="text-[#171326]" /> : existing ? <CheckCircle2 className="h-[18px] w-[18px]" strokeWidth={2.4} /> : <PackagePlus className="h-[18px] w-[18px]" strokeWidth={2.4} />}
           {saving ? 'Сохраняем…' : existing ? (isEdit ? 'Сохранить в паке' : 'Обновить в паке') : 'Добавить в пак'}
         </button>
       </div>

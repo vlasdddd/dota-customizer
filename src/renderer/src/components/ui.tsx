@@ -146,9 +146,9 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
-        className={cn('animate-scale-in relative w-full overflow-hidden rounded-[24px] border border-white/[0.09] bg-ink-875 shadow-[0_40px_100px_-20px_rgba(0,0,0,0.9),0_0_0_1px_rgba(255,255,255,0.02)]', width)}
+        className={cn('animate-scale-in relative w-full overflow-hidden rounded-[28px] border border-white/[0.12] bg-ink-875/95 shadow-[0_44px_110px_-24px_rgba(0,0,0,0.92),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl', width)}
       >
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-[radial-gradient(600px_140px_at_50%_0%,rgba(255,107,61,0.12),transparent_70%)]" />
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-[radial-gradient(600px_140px_at_50%_0%,rgba(234,180,90,0.12),transparent_70%)]" />
         <div className="relative">{children}</div>
       </div>
     </div>,

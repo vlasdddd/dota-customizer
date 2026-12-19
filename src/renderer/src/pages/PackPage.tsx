@@ -97,7 +97,7 @@ export function PackPage({
               <div className="eyebrow">Пак Dota 2</div>
               <h1 className="mt-1.5 text-[32px] font-black leading-tight tracking-[-0.035em] text-white">Общий пак изменений</h1>
               <p className="mt-1.5 max-w-2xl text-[13.5px] leading-relaxed text-slate-400">
-                Здесь собраны все конфигурации из разных категорий. Откройте любую, чтобы изменить предметы, затем загрузите пак в Dota 2 одним VPK-файлом.
+                Здесь собраны все конфигурации из разных категорий. Откройте любую, чтобы изменить предметы, затем загрузите пак в Dota 2 одним нажатием.
               </p>
             </div>
             <div className="flex items-center gap-2.5">
@@ -119,7 +119,7 @@ export function PackPage({
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-[16px] font-extrabold tracking-[-0.02em] text-white">Пак загружен в Dota 2</h2>
                       <Pill tone="mint"><span className="h-1.5 w-1.5 rounded-full bg-mint-400" /> {installed.pakName}</Pill>
-                      {installed.extraFiles && installed.extraFiles.length > 0 && installed.pakName !== 'maps/dota.vpk' && <Pill tone="mint">+ maps/dota.vpk</Pill>}
+                      {installed.extraFiles && installed.extraFiles.length > 0 && installed.pakName !== 'maps/dota.vpk' && <Pill tone="mint">+ ландшафт</Pill>}
                       {installed.configOutcomes.some((o) => o.status === 'skipped' || o.status === 'partial' || o.status === 'failed') && (
                         <Pill tone="ember">Есть замечания</Pill>
                       )}
@@ -149,7 +149,7 @@ export function PackPage({
               </div>
               <div className="relative mt-4 flex items-start gap-2 border-t border-white/[0.06] pt-3.5 text-[11.5px] text-slate-500">
                 <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-mint-400/80" />
-                Если вы изменили или удалили конфигурации после загрузки, нажмите «Загрузить пак в Dota 2» ещё раз — {installed.slot > 0 ? `файл pak${String(installed.slot).padStart(2, '0')}` : 'карта maps/dota.vpk'} будет пересобран{installed.extraFiles && installed.extraFiles.length > 0 ? ' вместе с картой maps/dota.vpk' : ''}.
+                Если вы изменили или удалили конфигурации после загрузки, нажмите «Загрузить пак в Dota 2» ещё раз — пак будет пересобран автоматически.
               </div>
             </div>
           )}
@@ -318,7 +318,7 @@ export function PackPage({
                 {unsupportedCount > 0 && <span className="ml-2 font-semibold text-amber-300/90">· {unsupportedCount} {plural(unsupportedCount, ['будет пропущена', 'будут пропущены', 'будут пропущены'])}</span>}
               </div>
               <div className="mt-0.5 truncate text-[11.5px] text-slate-500">
-                {installed ? `Установлен ${installed.pakName} · повторная загрузка обновит пак в том же слоте` : 'Проверим ресурсы, совместимость и файлы игры, создадим резервную копию и соберём VPK'}
+                {installed ? `Установлен ${installed.pakName} · повторная загрузка обновит пак в том же слоте` : 'Проверим ресурсы и совместимость, создадим резервную копию и соберём пак'}
               </div>
             </div>
           </div>

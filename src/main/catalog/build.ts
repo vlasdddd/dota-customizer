@@ -622,12 +622,12 @@ export function buildCatalog(input: BuildCatalogInput): CatalogData {
   }
   rawHeroes.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
 
-  progress('items', 'Чтение items_game.txt (около 50 МБ)…', 24)
+  progress('items', 'Подготовка каталога предметов…', 24)
   const itemsText = archive.readText('scripts/items/items_game.txt', 'latin1')
-  if (!itemsText) throw new Error('В установленной Dota 2 не найден scripts/items/items_game.txt')
+  if (!itemsText) throw new Error('В установленной Dota 2 не найдены данные предметов')
   // preserveDuplicates критичен для visuals: у эмблем и других предметов несколько блоков "asset_modifier".
   const game = kvObject(parseKV1(itemsText, { preserveDuplicates: true }).items_game)
-  if (!game) throw new Error('Не удалось разобрать items_game.txt')
+  if (!game) throw new Error('Не удалось прочитать данные предметов установленной Dota 2')
   const rawItems = kvObject(game.items) ?? {}
   const unitsText = archive.readText('scripts/npc/npc_units.txt', 'latin1')
   const unitsRoot = unitsText ? kvObject(parseKV1(unitsText).DOTAUnits) ?? {} : {}
@@ -1403,7 +1403,7 @@ export function evaluateCategoryItemSupport(
   const apply = item.apply
   if (category === 'terrains') {
     return apply.terrainWord
-      ? { level: 'full', operations: [], notes: ['Карта ландшафта устанавливается файлом maps/dota.vpk в языковой папке'] }
+      ? { level: 'full', operations: [], notes: ['Ландшафт подключается вместе с навигацией'] }
       : { level: 'none', operations: [], notes: ['В ресурсах ландшафта не найден map_override'] }
   }
   const operations: SupportOperation[] = []

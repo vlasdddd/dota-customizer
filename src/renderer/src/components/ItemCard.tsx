@@ -42,12 +42,12 @@ export function ItemCard({
       className={cn(
         'group relative flex cursor-pointer flex-col overflow-hidden rounded-[18px] border bg-ink-875 text-left transition-all duration-250 outline-none',
         selected
-          ? 'border-ember-500/55 shadow-[0_0_0_1px_rgba(255,107,61,0.28),0_18px_40px_-22px_rgba(255,107,61,0.55)]'
+          ? 'border-ember-500/55 shadow-[0_0_0_1px_rgba(234,180,90,0.28),0_18px_40px_-22px_rgba(234,180,90,0.55)]'
           : 'border-white/[0.065] hover:-translate-y-1 hover:border-white/[0.15] hover:bg-ink-850 hover:shadow-[0_22px_44px_-24px_rgba(0,0,0,0.95)]',
         className
       )}
     >
-      <div className="relative aspect-[16/10] w-full overflow-hidden bg-[radial-gradient(circle_at_50%_38%,#2a3140_0%,#151a24_58%,#0c0f16_100%)]">
+      <div className="relative aspect-[16/10] w-full overflow-hidden bg-[radial-gradient(circle_at_50%_38%,#222d56_0%,#111a35_58%,#070c18_100%)]">
         <GameImage
           src={item.imageUrl}
           alt={item.name}
@@ -59,7 +59,7 @@ export function ItemCard({
 
         <div className="absolute left-2.5 top-2.5 flex items-center gap-1.5">
           {selected ? (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-ember-400/50 bg-ember-500/90 px-2 py-1 text-[10.5px] font-extrabold leading-none text-[#1c0d07] shadow-lg backdrop-blur">
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-ember-400/50 bg-ember-500/90 px-2 py-1 text-[10.5px] font-extrabold leading-none text-[#171326] shadow-lg backdrop-blur">
               <Check className="h-3 w-3" strokeWidth={3} /> Выбрано
             </span>
           ) : (
@@ -78,7 +78,7 @@ export function ItemCard({
       <div className="flex flex-1 flex-col p-3.5">
         <div className="flex items-start justify-between gap-2">
           <h3 className="line-clamp-2 text-[13.5px] font-extrabold leading-snug tracking-[-0.015em] text-slate-50">{item.name}</h3>
-          {selected && <span className="mt-0.5 h-2 w-2 shrink-0 rounded-full bg-ember-500 shadow-[0_0_10px_rgba(255,107,61,0.95)]" />}
+          {selected && <span className="mt-0.5 h-2 w-2 shrink-0 rounded-full bg-ember-500 shadow-[0_0_10px_rgba(234,180,90,0.95)]" />}
         </div>
         {showContext && item.sourceLabel && (
           <div className="mt-1 truncate text-[11px] font-semibold text-slate-500">{item.sourceLabel}</div>
@@ -96,7 +96,7 @@ export function ItemCard({
             className={cn(
               'inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[12px] font-extrabold transition-all duration-180',
               selected
-                ? 'bg-ember-500 text-[#1c0d07] shadow-[0_8px_20px_-8px_rgba(255,107,61,0.8)] hover:bg-ember-400'
+                ? 'bg-ember-500 text-[#171326] shadow-[0_8px_20px_-8px_rgba(234,180,90,0.8)] hover:bg-ember-400'
                 : 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.12] hover:text-white'
             )}
           >

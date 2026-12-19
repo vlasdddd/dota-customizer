@@ -16,22 +16,22 @@ function CategoryHeroBanner({ heroes, onOpen, count }: { heroes: HeroSummary[]; 
     <button
       type="button"
       onClick={onOpen}
-      className="group relative block w-full overflow-hidden rounded-[24px] border border-white/[0.075] bg-ink-875 text-left transition-all duration-300 hover:border-ember-500/35 hover:shadow-[0_30px_70px_-30px_rgba(255,107,61,0.35)]"
+      className="group relative block w-full overflow-hidden rounded-[26px] border border-white/[0.1] bg-ink-875/80 text-left transition-all duration-300 hover:border-ember-400/45 hover:shadow-[0_34px_80px_-32px_rgba(234,180,90,0.42)]"
     >
-      <div className="absolute inset-0 bg-[radial-gradient(700px_300px_at_12%_0%,rgba(255,107,61,0.16),transparent_65%),linear-gradient(110deg,#131822_0%,#0d1017_45%,#0a0c11_100%)]" />
-      <div className="pointer-events-none absolute inset-0 opacity-[0.22] [background-image:linear-gradient(rgba(255,255,255,0.07)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.07)_1px,transparent_1px)] [background-size:44px_44px] [mask-image:linear-gradient(90deg,transparent_30%,black)]" />
+      <div className="absolute inset-0 bg-[radial-gradient(620px_300px_at_10%_0%,rgba(234,180,90,0.19),transparent_62%),radial-gradient(560px_360px_at_92%_28%,rgba(139,108,255,0.24),transparent_66%),linear-gradient(115deg,#151d3c_0%,#0c132b_48%,#080d1d_100%)]" />
+      <div className="pointer-events-none absolute inset-0 opacity-[0.28] [background-image:linear-gradient(rgba(188,205,255,0.08)_1px,transparent_1px),linear-gradient(90deg,rgba(188,205,255,0.08)_1px,transparent_1px)] [background-size:44px_44px] [mask-image:linear-gradient(90deg,transparent_30%,black)]" />
 
       <div className="relative flex min-h-[238px] flex-col justify-between gap-8 p-7 sm:flex-row sm:items-center sm:p-8">
         <div className="relative z-10 max-w-[520px]">
           <div className="flex flex-wrap items-center gap-2">
             <Pill tone="ember"><Sparkles className="h-3.5 w-3.5" /> Главный раздел</Pill>
-            <Pill>Установка в VPK</Pill>
+            <Pill>Установка в игру</Pill>
           </div>
           <h2 className="mt-4 text-[30px] font-black leading-[1.05] tracking-[-0.035em] text-white">Герои Dota 2</h2>
           <p className="mt-2.5 max-w-[440px] text-[13.5px] leading-relaxed text-slate-400">
             {countLabel(count, ['герой', 'героя', 'героев'])} и их реальные слоты из ресурсов игры. Собирайте образ по частям: от причёски и плаща до оружия и уникальных призывов.
           </p>
-          <div className="mt-5 inline-flex items-center gap-2.5 rounded-xl bg-ember-500 px-4 py-2.5 text-[13px] font-extrabold text-[#1c0d07] shadow-[0_14px_30px_-12px_rgba(255,107,61,0.85)] transition-transform duration-200 group-hover:translate-x-0.5">
+          <div className="mt-5 inline-flex items-center gap-2.5 rounded-[14px] bg-gradient-to-r from-ember-300 via-ember-400 to-ember-500 px-4 py-2.5 text-[13px] font-extrabold text-[#171326] shadow-[0_16px_34px_-12px_rgba(234,180,90,0.9),inset_0_1px_0_rgba(255,255,255,0.45)] transition-transform duration-200 group-hover:translate-x-0.5">
             Открыть каталог героев <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" strokeWidth={2.4} />
           </div>
         </div>
@@ -41,7 +41,7 @@ function CategoryHeroBanner({ heroes, onOpen, count }: { heroes: HeroSummary[]; 
             {picks.map((hero, i) => (
               <div
                 key={hero.id}
-                className="relative overflow-hidden rounded-[18px] border border-white/10 bg-ink-800 shadow-[0_26px_50px_-20px_rgba(0,0,0,0.9)] transition-transform duration-500"
+                className="relative overflow-hidden rounded-[20px] border border-white/15 bg-ink-800 shadow-[0_26px_54px_-20px_rgba(0,0,0,0.92),0_0_0_1px_rgba(255,255,255,0.04)] transition-transform duration-500"
                 style={{
                   width: i === 0 ? 156 : 132,
                   height: i === 0 ? 200 : 172,
@@ -51,14 +51,14 @@ function CategoryHeroBanner({ heroes, onOpen, count }: { heroes: HeroSummary[]; 
                   order: i
                 }}
               >
-                <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_30%,#2b3344,#12161f_75%)]" />
+                <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_30%,#2a3868,#111936_75%)]" />
                 <GameImage src={hero.imageUrl} alt={hero.name} className="h-full w-full" imgClassName="object-cover object-top" eager />
                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-ink-950/80 via-transparent to-transparent" />
                 <div className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-white/10" />
               </div>
             ))}
           </div>
-          <div className="pointer-events-none absolute -inset-8 -z-0 rounded-full bg-ember-500/10 blur-3xl" />
+          <div className="pointer-events-none absolute -inset-8 -z-0 rounded-full bg-violet-450/15 blur-3xl" />
         </div>
       </div>
     </button>
@@ -130,8 +130,9 @@ export function CreateCategories({
               type="button"
               onClick={() => onOpenCategory(cat.id)}
               style={{ animationDelay: `${60 + index * 35}ms` }}
-              className="group animate-fade-up relative flex min-h-[196px] flex-col overflow-hidden rounded-[20px] border border-white/[0.065] bg-ink-875 p-5 text-left transition-all duration-250 hover:-translate-y-1 hover:border-white/[0.16] hover:bg-ink-850 hover:shadow-[0_26px_50px_-28px_rgba(0,0,0,0.95)]"
+              className="group animate-fade-up relative flex min-h-[196px] flex-col overflow-hidden rounded-[22px] border border-white/[0.085] bg-ink-875/85 p-5 text-left transition-all duration-250 hover:-translate-y-1 hover:border-ember-400/30 hover:bg-ink-850 hover:shadow-[0_28px_54px_-28px_rgba(0,0,0,0.95),0_0_0_1px_rgba(234,180,90,0.08)]"
             >
+              <div className="pointer-events-none absolute inset-x-5 top-0 h-px opacity-50 transition-opacity duration-300 group-hover:opacity-100" style={{ background: `linear-gradient(90deg, transparent, ${cat.accent}, transparent)` }} />
               <div
                 className="pointer-events-none absolute -right-14 -top-14 h-36 w-36 rounded-full opacity-0 blur-3xl transition-opacity duration-300 group-hover:opacity-30"
                 style={{ background: cat.accent }}
@@ -169,7 +170,7 @@ export function CreateCategories({
       </div>
 
       <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 text-[11.5px] text-slate-600">
-        <span className="inline-flex items-center gap-1.5"><Database className="h-3.5 w-3.5" /> Источник: pak01 и items_game.txt установленной Dota 2</span>
+        <span className="inline-flex items-center gap-1.5"><Database className="h-3.5 w-3.5" /> Только ресурсы установленной Dota 2</span>
         <span className="inline-flex items-center gap-1.5"><ShieldCheck className="h-3.5 w-3.5" /> Без изменения Steam и исполняемых файлов игры</span>
       </div>
       </div>
@@ -256,7 +257,7 @@ export function HeroCatalog({
         </div>
         <div className="flex items-center gap-2 text-[11.5px] text-slate-500">
           <span className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-2">
-            <ShieldCheck className="h-4 w-4 text-mint-400" /> Слоты формируются по файлам игры
+            <ShieldCheck className="h-4 w-4 text-mint-400" /> Слоты подбираются под героя
           </span>
         </div>
       </div>
@@ -350,7 +351,7 @@ export function HeroCatalog({
                   alt={hero.name}
                   className="absolute inset-0 h-full w-full"
                   imgClassName="object-cover object-top transition-transform duration-500 group-hover:scale-[1.06]"
-                  fallback={<div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_50%_30%,#283040,#0d1017)]"><span className="text-4xl font-black text-white/15">{hero.name.slice(0, 1)}</span></div>}
+                  fallback={<div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_50%_30%,#26345f,#070c18)]"><span className="text-4xl font-black text-white/15">{hero.name.slice(0, 1)}</span></div>}
                 />
                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-ink-950 via-ink-950/25 to-black/25" />
                 <div
@@ -360,7 +361,7 @@ export function HeroCatalog({
 
                 <span
                   className="absolute left-2.5 top-2.5 inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[10.5px] font-extrabold leading-none backdrop-blur-md"
-                  style={{ color, background: 'rgba(6,7,10,0.55)', borderColor: `${color}45` }}
+                  style={{ color, background: 'rgba(8,12,28,0.55)', borderColor: `${color}45` }}
                 >
                   <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />
                   {hero.attrLabel}

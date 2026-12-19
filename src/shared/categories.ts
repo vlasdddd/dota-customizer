@@ -16,11 +16,11 @@ export const CATEGORY_DEFS: CategoryDef[] = [
     id: 'heroes',
     title: 'Герои',
     tagline: 'Сеты, предметы и уникальные слоты',
-    description: 'Реальные слоты каждого героя из ресурсов Dota 2: голова, плечи, оружие, призывы и другие элементы.',
+    description: 'Слоты каждого героя: голова, плечи, оружие, призывы и другие элементы образа.',
     icon: 'shield',
-    accent: '#ff6b3d',
+    accent: '#eab45a',
     installable: true,
-    supportNote: 'Модели предметов и частицы заменяются в языковом VPK'
+    supportNote: 'Модели, эффекты и иконки подключаются в игру'
   },
   {
     id: 'attack-effects',
@@ -30,7 +30,7 @@ export const CATEGORY_DEFS: CategoryDef[] = [
     icon: 'zap',
     accent: '#ffb547',
     installable: true,
-    supportNote: 'Эффект атаки эмблемы заменяет attack_modifier_empty в VPK'
+    supportNote: 'Эффект эмблемы добавляется к атаке героя и кольцу выбора'
   },
   {
     id: 'other-effects',
@@ -40,17 +40,17 @@ export const CATEGORY_DEFS: CategoryDef[] = [
     icon: 'sparkles',
     accent: '#7c8cff',
     installable: true,
-    supportNote: 'Замена частиц через VPK'
+    supportNote: 'Визуальные эффекты подключаются в игру'
   },
   {
     id: 'weather',
     title: 'Погода',
     tagline: 'Дождь, снег и другие эффекты погоды',
-    description: 'Погодные эффекты из установленной Dota 2. Частица и настройки света/тумана карты записываются в VPK.',
+    description: 'Погодные эффекты из установленной Dota 2: дождь, снег, лунный свет и другие.',
     icon: 'cloud-rain',
     accent: '#72c7e8',
     installable: true,
-    supportNote: 'Погодная частица и световые профили карты записываются в VPK; soundscape игры не меняется'
+    supportNote: 'Погода и настройки света и тумана карты; звуки игры не меняются'
   },
   {
     id: 'structures',
@@ -60,37 +60,37 @@ export const CATEGORY_DEFS: CategoryDef[] = [
     icon: 'castle',
     accent: '#d4a373',
     installable: true,
-    supportNote: 'Модели башен, крипов, Рошана и других объектов заменяются в VPK'
+    supportNote: 'Модели объектов карты подключаются в игру'
   },
   {
     id: 'couriers',
     title: 'Курьеры',
     tagline: 'Курьеры и их облик',
-    description: 'Курьеры Dota 2 из таблицы предметов установленной игры.',
+    description: 'Курьеры Dota 2 для обычных и летающих форм, Света и Тьмы, всех стилей.',
     icon: 'package',
     accent: '#4cc9f0',
     installable: true,
-    supportNote: 'Модели обычного и летающего курьера заменяются в VPK'
+    supportNote: 'Модели курьеров подключаются в игру'
   },
   {
     id: 'wards',
     title: 'Варды',
     tagline: 'Обзорные и охранные варды',
-    description: 'Модели вардов из ресурсов игры.',
+    description: 'Обзорные и охранные варды Dota 2 из установленной игры.',
     icon: 'eye',
     accent: '#5ed6a0',
     installable: true,
-    supportNote: 'Модели обзорного и охранного вардов заменяются в VPK'
+    supportNote: 'Модели вардов подключаются в игру'
   },
   {
     id: 'terrains',
     title: 'Ландшафты',
     tagline: 'Карты и окружение',
-    description: 'Ландшафты Dota 2 из ресурсов установленной игры: карта выбранного ландшафта подменяет maps/dota.vpk в языковой папке.',
+    description: 'Ландшафты Dota 2 из установленной игры: выбранная карта подключается вместе с навигацией.',
     icon: 'mountain',
     accent: '#c084fc',
     installable: true,
-    supportNote: 'Карта ландшафта собирается в maps/dota.vpk языковой папки'
+    supportNote: 'Карта ландшафта подключается в игру'
   }
 ]
 

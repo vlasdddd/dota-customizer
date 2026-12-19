@@ -95,7 +95,7 @@ export function SettingsPage({
         <div className="eyebrow">Настройки</div>
         <h1 className="mt-1.5 text-[32px] font-black leading-tight tracking-[-0.035em] text-white">Игра, хранилище и безопасность</h1>
         <p className="mt-1.5 max-w-2xl text-[13.5px] leading-relaxed text-slate-400">
-          Dota Customizer работает локально: читает ресурсы установленной Dota 2, хранит конфигурации в SQLite и пишет только собственные VPK в языковую папку.
+          Dota Customizer работает локально: использует ресурсы установленной Dota 2, хранит настройки на компьютере и подключает только собственную косметику.
         </p>
       </div>
 
@@ -136,7 +136,7 @@ export function SettingsPage({
                     <InfoRow label="Язык интерфейса" value={game.uiLanguage || 'не определён'} />
                   </div>
                   <div>
-                    <InfoRow label="Индекс pak01" value={`${game.indexEntries.toLocaleString('ru-RU')} файлов`} />
+                    <InfoRow label="Файлов в игре" value={`${game.indexEntries.toLocaleString('ru-RU')} файлов`} />
                     <InfoRow label="Хеш индекса" value={game.indexHash ? `${game.indexHash.slice(0, 20)}…` : '—'} mono />
                     <InfoRow label="Каталог построен" value={formatFullDate(boot.catalog?.builtAt)} />
                     <InfoRow label="Последняя проверка обновлений" value={boot.updateReport ? formatFullDate(boot.updateReport.checkedAt) : 'ещё не выполнялась'} />
@@ -147,10 +147,10 @@ export function SettingsPage({
 
             <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-white/[0.055] pt-4">
               <button type="button" onClick={() => { void run('check') }} disabled={busy || !game.found} className="btn btn-primary btn-sm">
-                {checking ? <Spinner className="h-4 w-4 text-[#1c0d07]" /> : <RefreshCw className="h-4 w-4" />} {checking ? 'Проверяем…' : 'Проверить обновления Dota 2'}
+                {checking ? <Spinner className="h-4 w-4 text-[#171326]" /> : <RefreshCw className="h-4 w-4" />} {checking ? 'Проверяем…' : 'Проверить обновления Dota 2'}
               </button>
               <button type="button" onClick={() => { void run('scan') }} disabled={busy || !game.found} className="btn btn-ghost btn-sm">
-                {scanning ? <Spinner className="h-4 w-4" /> : <Database className="h-4 w-4" />} {scanning ? 'Пересканируем…' : 'Пересканировать каталог из файлов игры'}
+                {scanning ? <Spinner className="h-4 w-4" /> : <Database className="h-4 w-4" />} {scanning ? 'Пересканируем…' : 'Пересканировать каталог'}
               </button>
               {boot.catalog && (
                 <span className="ml-auto text-[11.5px] text-slate-500">
@@ -168,8 +168,8 @@ export function SettingsPage({
                   <HardDrive className="h-5 w-5" />
                 </div>
                 <div>
-                  <h2 className="text-[16px] font-extrabold tracking-[-0.02em] text-white">Языковая папка и VPK</h2>
-                  <p className="mt-0.5 text-[12px] text-slate-500">Куда игра монтирует пользовательские pakNN-архивы</p>
+                  <h2 className="text-[16px] font-extrabold tracking-[-0.02em] text-white">Языковая папка и файлы пака</h2>
+                  <p className="mt-0.5 text-[12px] text-slate-500">Куда игра подключает пользовательские файлы косметики</p>
                 </div>
               </div>
               <button type="button" onClick={() => { void openFolder('mods') }} disabled={!game.found} className="btn btn-ghost btn-sm">
@@ -204,7 +204,7 @@ export function SettingsPage({
             <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-sky-450/15 bg-sky-450/[0.04] px-3.5 py-3 text-[12px] leading-relaxed text-slate-400">
               <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-450" />
               <div>
-                {game.modFolderReason}. Модификации получают слоты <span className="font-mono text-slate-300">pak30–pak99</span> (кроме 64–67), а официальные архивы Valve, включая pak01, не перезаписываются. При установке приложение меняет <span className="font-mono text-slate-300">AudioLanguage</span> в <span className="font-mono text-slate-300">cfg/boot.vcfg</span> на язык папки модов, чтобы Dota её смонтировала; «Восстановить оригиналы» возвращает прежний язык. Если в Steam задан параметр запуска <span className="font-mono text-slate-300">-language</span>, игра может монтировать другую языковую папку — тогда выберите её здесь вручную.
+                {game.modFolderReason}. Модификации получают слоты <span className="font-mono text-slate-300">pak30–pak99</span> (кроме 64–67), а официальные архивы Valve не перезаписываются. При установке приложение меняет <span className="font-mono text-slate-300">AudioLanguage</span> в <span className="font-mono text-slate-300">cfg/boot.vcfg</span> на язык папки модов, чтобы Dota её смонтировала; «Восстановить оригиналы» возвращает прежний язык. Если в Steam задан параметр запуска <span className="font-mono text-slate-300">-language</span>, игра может монтировать другую языковую папку — тогда выберите её здесь вручную.
               </div>
             </div>
 
@@ -251,7 +251,7 @@ export function SettingsPage({
                       <span className="font-mono text-[13px] font-bold text-mint-400">{installed.pakName}</span>
                       <Pill tone="mint">Установлен</Pill>
                       {installed.slot > 0 && <Pill>слот {installed.slot}</Pill>}
-                      {installed.extraFiles && installed.extraFiles.length > 0 && installed.pakName !== 'maps/dota.vpk' && <Pill>+ maps/dota.vpk</Pill>}
+                      {installed.extraFiles && installed.extraFiles.length > 0 && installed.pakName !== 'maps/dota.vpk' && <Pill>+ ландшафт</Pill>}
                     </div>
                     <div className="mt-1.5 text-[12px] text-slate-400">
                       {installed.fileCount} {plural(installed.fileCount, ['файл', 'файла', 'файлов'])} · {formatBytes(installed.sizeBytes)} · загружен {formatDate(installed.installedAt)} · игра сборки {installed.gameVersion}
@@ -314,7 +314,7 @@ export function SettingsPage({
                 'Не изменяет dota2.exe и другие исполняемые файлы',
                 'Не вмешивается в процессы игры и античит',
                 'Не изменяет сетевое взаимодействие',
-                'Пишет только собственные VPK в языковую папку',
+                'Подключает только собственные файлы косметики',
                 'Хранит резервные копии и журнал отката'
               ].map((line) => (
                 <div key={line} className="flex items-start gap-2 rounded-xl border border-white/[0.05] bg-black/15 px-3 py-2.5 text-[12px] leading-relaxed text-slate-300">
@@ -378,17 +378,17 @@ export function SettingsPage({
               <button type="button" onClick={() => { void openFolder('data') }} className="btn btn-ghost btn-sm flex-1"><FolderOpen className="h-4 w-4" /> Открыть папку данных</button>
             </div>
             <p className="mt-3 text-[11.5px] leading-relaxed text-slate-500">
-              Изображения не копируются на диск: они декодируются из VPK по мере показа и живут в ограниченном кэше памяти (до 64 МБ). Временные файлы удаляются после операций, резервных копий хранится не больше восьми.
+              Изображения не копируются на диск: они загружаются по мере показа и хранятся в ограниченном кэше памяти (до 64 МБ). Временные файлы удаляются после операций, резервных копий хранится не больше восьми.
             </p>
           </section>
 
           <section className="panel p-5">
             <h2 className="text-[13px] font-extrabold uppercase tracking-[0.12em] text-slate-400">Об источнике данных</h2>
             <p className="mt-3 text-[12px] leading-relaxed text-slate-400">
-              Герои, слоты, предметы, названия и изображения берутся из установленной Dota 2: <span className="font-mono text-[11px] text-slate-300">pak01_dir.vpk</span>, <span className="font-mono text-[11px] text-slate-300">items_game.txt</span>, <span className="font-mono text-[11px] text-slate-300">npc_heroes</span> и локализации. Сторонние сайты и готовые модели не используются.
+              Герои, слоты, предметы, названия и изображения берутся из установленной Dota 2. Сторонние сайты и готовые модели не используются.
             </p>
             <div className="mt-3 rounded-xl border border-white/[0.055] bg-black/15 px-3.5 py-3 text-[11.5px] leading-relaxed text-slate-500">
-              Версия приложения <span className="font-bold text-slate-300">0.1.1</span> · Electron · React · TypeScript · SQLite. Технический отчёт по Dota 2 Mod Manager — в <span className="font-mono text-[10.5px] text-slate-400">docs/technical-report-d2mm.md</span>.
+              Версия приложения <span className="font-bold text-ember-300">0.1.2</span> · Electron · React · TypeScript · SQLite.
             </div>
           </section>
         </div>

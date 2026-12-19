@@ -671,7 +671,7 @@ export class PackInstaller {
 
     // Dota монтирует dota_<язык> только когда AudioLanguage совпадает с этим языком.
     // При английской озвучке папка dota_russian не монтируется, поэтому на время установки
-    // переключаем AudioLanguage (как Dota 2 Mod Manager) и возвращаем прежний при восстановлении.
+    // переключаем AudioLanguage для монтирования языковой папки и возвращаем прежний при восстановлении.
     const modSuffix = (info.modFolder || '').replace(/^dota_/, '').toLowerCase()
     const canPinLanguage = ['russian', 'koreana', 'schinese'].includes(modSuffix)
     const bootPath = path.join(info.gameDir, 'cfg', 'boot.vcfg')

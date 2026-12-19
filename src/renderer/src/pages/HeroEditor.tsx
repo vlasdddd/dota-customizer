@@ -37,17 +37,17 @@ function DefaultSlotCard({ slot, selected, onSelect }: { slot: HeroSlot; selecte
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect() } }}
       className={cn(
         'group relative flex cursor-pointer flex-col overflow-hidden rounded-[18px] border bg-ink-875 text-left transition-all duration-250',
-        selected ? 'border-ember-500/55 shadow-[0_0_0_1px_rgba(255,107,61,0.28),0_18px_40px_-22px_rgba(255,107,61,0.55)]' : 'border-white/[0.065] hover:-translate-y-1 hover:border-white/[0.15] hover:bg-ink-850'
+        selected ? 'border-ember-500/55 shadow-[0_0_0_1px_rgba(234,180,90,0.28),0_18px_40px_-22px_rgba(234,180,90,0.55)]' : 'border-white/[0.065] hover:-translate-y-1 hover:border-white/[0.15] hover:bg-ink-850'
       )}
     >
-      <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_50%_35%,#252c3a_0%,#141923_58%,#0c0f16_100%)]">
+      <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_50%_35%,#25315c_0%,#111936_58%,#070c18_100%)]">
         <div className="absolute inset-0 opacity-[0.18] [background-image:linear-gradient(rgba(255,255,255,0.1)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.1)_1px,transparent_1px)] [background-size:24px_24px]" />
         <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.055] text-slate-300 shadow-xl transition-transform duration-300 group-hover:scale-105">
           <SlotIcon name={slot.icon} className="h-6 w-6" />
         </div>
         <div className="absolute left-2.5 top-2.5">
           {selected ? (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-ember-400/50 bg-ember-500/90 px-2 py-1 text-[10.5px] font-extrabold leading-none text-[#1c0d07]">
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-ember-400/50 bg-ember-500/90 px-2 py-1 text-[10.5px] font-extrabold leading-none text-[#171326]">
               <Check className="h-3 w-3" strokeWidth={3} /> Стандарт
             </span>
           ) : (
@@ -333,14 +333,14 @@ export function HeroEditor({ heroId, editConfig, preselectSlot, preselectItemId,
                           {selItem ? selItem.name : `Стандарт · ${slot.items.length}`}
                         </span>
                       </span>
-                      {selItem && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ember-500 shadow-[0_0_8px_rgba(255,107,61,0.9)]" />}
+                      {selItem && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ember-500 shadow-[0_0_8px_rgba(234,180,90,0.9)]" />}
                     </button>
                   )
                 })}
               </div>
               <div className="mt-2 flex items-start gap-2 rounded-xl border border-white/[0.05] bg-black/20 px-2.5 py-2 text-[10.5px] leading-relaxed text-slate-500">
                 <Layers className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-600" />
-                Слоты и стандартные модели взяты из стандартных предметов героя в items_game.
+                Слоты и стандартные модели подбираются автоматически по образу героя.
               </div>
             </aside>
 

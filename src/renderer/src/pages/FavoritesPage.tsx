@@ -43,14 +43,14 @@ export function FavoritesPage({
           <button
             type="button"
             onClick={() => setTab('items')}
-            className={cn('inline-flex h-9 items-center gap-2 rounded-xl px-4 text-[12.5px] font-bold transition-all', tab === 'items' ? 'bg-ember-500 text-[#1c0d07] shadow-[0_8px_20px_-10px_rgba(255,107,61,0.8)]' : 'text-slate-400 hover:bg-white/[0.055] hover:text-white')}
+            className={cn('inline-flex h-9 items-center gap-2 rounded-xl px-4 text-[12.5px] font-bold transition-all', tab === 'items' ? 'bg-ember-500 text-[#171326] shadow-[0_8px_20px_-10px_rgba(234,180,90,0.8)]' : 'text-slate-400 hover:bg-white/[0.055] hover:text-white')}
           >
             <Star className="h-4 w-4" /> Предметы <span className={cn('rounded-md px-1.5 py-0.5 text-[10.5px]', tab === 'items' ? 'bg-black/15' : 'bg-white/[0.06]')}>{items.length}</span>
           </button>
           <button
             type="button"
             onClick={() => setTab('heroes')}
-            className={cn('inline-flex h-9 items-center gap-2 rounded-xl px-4 text-[12.5px] font-bold transition-all', tab === 'heroes' ? 'bg-ember-500 text-[#1c0d07] shadow-[0_8px_20px_-10px_rgba(255,107,61,0.8)]' : 'text-slate-400 hover:bg-white/[0.055] hover:text-white')}
+            className={cn('inline-flex h-9 items-center gap-2 rounded-xl px-4 text-[12.5px] font-bold transition-all', tab === 'heroes' ? 'bg-ember-500 text-[#171326] shadow-[0_8px_20px_-10px_rgba(234,180,90,0.8)]' : 'text-slate-400 hover:bg-white/[0.055] hover:text-white')}
           >
             <Heart className="h-4 w-4" /> Герои <span className={cn('rounded-md px-1.5 py-0.5 text-[10.5px]', tab === 'heroes' ? 'bg-black/15' : 'bg-white/[0.06]')}>{heroes.length}</span>
           </button>
@@ -104,7 +104,7 @@ export function FavoritesPage({
                 <GameImage src={hero.imageUrl} alt={hero.name} className="absolute inset-0 h-full w-full" imgClassName="object-cover object-top transition-transform duration-500 group-hover:scale-[1.06]" eager />
                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-ink-950 via-ink-950/25 to-black/25" />
                 <div className="pointer-events-none absolute inset-x-0 top-0 h-24 opacity-45 mix-blend-screen" style={{ background: `radial-gradient(120px 80px at 20% 0%, ${color}, transparent 72%)` }} />
-                <span className="absolute left-2.5 top-2.5 inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[10.5px] font-extrabold leading-none backdrop-blur-md" style={{ color, background: 'rgba(6,7,10,0.55)', borderColor: `${color}45` }}>
+                <span className="absolute left-2.5 top-2.5 inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[10.5px] font-extrabold leading-none backdrop-blur-md" style={{ color, background: 'rgba(8,12,28,0.55)', borderColor: `${color}45` }}>
                   <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} /> {hero.attrLabel}
                 </span>
                 <FavoriteButton active onClick={(e) => { e.stopPropagation(); onToggleHero(hero.id) }} size="sm" className="absolute right-2.5 top-2.5" />

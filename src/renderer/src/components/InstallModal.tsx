@@ -66,7 +66,7 @@ export function InstallModal({ mode, onClose, onFinished }: { mode: Mode; onClos
   const title = mode === 'install' ? 'Загрузка пака в Dota 2' : 'Восстановление оригиналов'
   const subtitle = running
     ? mode === 'install'
-      ? 'Проверяем ресурсы, совместимость и файлы игры, затем собираем и применяем VPK…'
+      ? 'Проверяем ресурсы и совместимость, затем собираем и применяем пак…'
       : 'Удаляем только файлы, созданные Dota Customizer…'
     : ok
       ? report?.summary || 'Готово'
@@ -128,7 +128,7 @@ export function InstallModal({ mode, onClose, onFinished }: { mode: Mode; onClos
             {report.ok && mode === 'install' && (
               <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                 <div className="rounded-xl border border-white/[0.06] bg-white/[0.028] p-3">
-                  <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-600"><HardDrive className="h-3.5 w-3.5" /> VPK-файл</div>
+                  <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-600"><HardDrive className="h-3.5 w-3.5" /> Файл пака</div>
                   <div className="mt-1 truncate text-[13.5px] font-extrabold text-white">{report.pakName || '—'}</div>
                 </div>
                 <div className="rounded-xl border border-white/[0.06] bg-white/[0.028] p-3">
