@@ -544,6 +544,10 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     expect(targets.has('particles/units/heroes/hero_earthshaker/earthshaker_totem_leap_blur.vpcf_c')).toBe(true)
     expect(targets.has('particles/units/heroes/hero_earthshaker/earthshaker_totem_cast.vpcf_c')).toBe(false)
     expect(targets.has('particles/units/heroes/hero_earthshaker/earthshaker_totem_blur_impact.vpcf_c')).toBe(true)
+    // Techies Blast Off! also calls the stock cast hook path; keep that global path stock and
+    // carry Earthshaker's cast effect as a child of his own Enchant Totem buff particle instead.
+    const buffPlan = plan.files.find((f) => f.target === 'particles/units/heroes/hero_earthshaker/earthshaker_totem_buff.vpcf_c')!
+    expect(buffPlan.particleChildren?.some((p) => /earthshaker_arcana_totem_cast_ti6_combined\.vpcf$/i.test(p))).toBe(true)
     expect(plan.soundSwaps.some((s) => s.sound === 'DOTA_Item.BlinkDagger.Activate')).toBe(false)
     expect(plan.soundSwaps.some((s) => s.sound === 'Hero_EarthShaker.Totem')).toBe(true)
   })

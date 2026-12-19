@@ -807,6 +807,7 @@ export class PackInstaller {
           }
           if (file.snapshotPoseFrom && !entry.snapshotPoseFrom) entry.snapshotPoseFrom = file.snapshotPoseFrom
           if (file.snapshotHostModel && !entry.snapshotHostModel) entry.snapshotHostModel = file.snapshotHostModel
+          if (file.particleChildren?.length) entry.children.push(...file.particleChildren)
           if (file.skin && file.skin > 0 && entry.skin === 0) entry.skin = file.skin
           for (const rule of file.bodygroups || []) {
             const group = rule.group.toLowerCase()

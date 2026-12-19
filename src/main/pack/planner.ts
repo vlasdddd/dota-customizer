@@ -52,6 +52,8 @@ export interface PlannedFile {
   overlayAnimations?: string[]
   snapshotPoseFrom?: string
   snapshotHostModel?: string
+  /** Additional child particle systems appended to this particle file */
+  particleChildren?: string[]
 }
 
 /** Применяет правила bodygroup_visibility к операциям, записывающим нужную модель. */
@@ -411,6 +413,27 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
       }
 
 
+      // Earthshaker's Enchant Totem cast particle path is also called by Techies Blast Off!
+      // (empty stock placeholder shared by both abilities). Never overwrite that path globally:
+      // render Earthshaker's cast effect as a child of Earthshaker's own Enchant Totem buff
+      // particle instead, so only Earthshaker's immortal arms show it.
+      if (hero.id === 'earthshaker') {
+        const castTarget = compiledPathFor('particles/units/heroes/hero_earthshaker/earthshaker_totem_cast.vpcf')
+        const buffTarget = compiledPathFor('particles/units/heroes/hero_earthshaker/earthshaker_totem_buff.vpcf')
+        const castOps = baseOperations.filter((op) => op.kind === 'particle' && op.target === castTarget)
+        if (castOps.length > 0) {
+          const buffOp = baseOperations.find((op) => op.kind === 'particle' && op.target === buffTarget)
+          if (buffOp) {
+            const children = castOps.map((op) => op.source.replace(/_c$/i, ''))
+            buffOp.particleChildren = [...new Set([...(buffOp.particleChildren || []), ...children])]
+          }
+          for (const op of castOps) {
+            const idx = baseOperations.indexOf(op)
+            if (idx >= 0) baseOperations.splice(idx, 1)
+          }
+        }
+      }
+
       // Animated wearables whose mesh can be baked into a static host-bone model (Sniper's
       // Ardalan pack/rifle, Arc Warden's Wraithbinder, ...) need nothing added to the hero body.
       // Layouts this installer cannot bake yet keep the older path: copy their extra bones and
@@ -676,6 +699,9 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
       if (from.overlayAnimations?.length) {
         into.overlayAnimations = [...new Set([...(into.overlayAnimations || []), ...from.overlayAnimations])]
       }
+      if (from.particleChildren?.length) {
+        into.particleChildren = [...new Set([...(into.particleChildren || []), ...from.particleChildren])]
+      }
     }
     const uniqueOperations = new Map<string, SupportOperation>()
     for (const op of operations) {
@@ -819,7 +845,8 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
         ...(op.poseFrom ? { poseFrom: op.poseFrom } : {}),
         ...(op.overlayAnimations?.length ? { overlayAnimations: [...op.overlayAnimations] } : {}),
         ...(op.snapshotPoseFrom ? { snapshotPoseFrom: op.snapshotPoseFrom } : {}),
-        ...(op.snapshotHostModel ? { snapshotHostModel: op.snapshotHostModel } : {})
+        ...(op.snapshotHostModel ? { snapshotHostModel: op.snapshotHostModel } : {}),
+        ...(op.particleChildren?.length ? { particleChildren: [...op.particleChildren] } : {})
       }
       seen.set(op.target, file)
       files.push(file)
