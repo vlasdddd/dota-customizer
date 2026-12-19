@@ -285,4 +285,62 @@ describe.skipIf(!fs.existsSync(STOCK))('an item with its own skeleton made into 
     expect(mbuf.readUInt32LE(ibAt + 4)).toBe(2)
     expect(mbuf.readUInt32LE(ibAt + 20)).toBe(47724 * 2)
   }, 60000)
+
+  it('Windranger crimson shoulder refit: every modern vertex/index buffer survives the legacy rebuild', async () => {
+    await prepareModernWearableCodec()
+    const host = read('models/items/windrunner/windrunner_arcana/wr_arcana_base.vmdl_c')
+    const refit = read('models/items/windrunner/windranger_ti8_immortal_shoulders/windranger_ti8_immortal_shoulders_arcana_crimson_refit.vmdl_c')
+    const legacy = modernStaticWearableForHost(refit, host, { keepAgrp: true, preserveRestPose: true })
+    expect(resourceBlocks(legacy).some((b) => b.name === 'MVTX' || b.name === 'MIDX')).toBe(false)
+    const baked = staticWearableForHost(legacy, host, { preserveRestPose: true, allowMultipleMeshes: true })
+    expect(resourceBlocks(baked).map((b) => b.name)).not.toContain('AGRP')
+    expect([...modelBoneNames(baked)].every((n) => modelBoneNames(host).has(n))).toBe(true)
+    expect(resourceBlocks(baked).filter((b) => b.name === 'MDAT')).toHaveLength(6)
+    expect(resourceBlocks(baked).filter((b) => b.name === 'MBUF')).toHaveLength(6)
+
+    const assertMbuf = (model: Buffer) => {
+      const mbufBlock = resourceBlocks(model).find((b) => b.name === 'MBUF')!
+      const mbuf = model.subarray(mbufBlock.at, mbufBlock.at + mbufBlock.size)
+      const vbAt = mbuf.readUInt32LE(0)
+      const vbCount = mbuf.readUInt32LE(4)
+      const ibAt = 8 + mbuf.readUInt32LE(8)
+      const ibCount = mbuf.readUInt32LE(12)
+      expect(vbCount).toBe(2)
+      expect(ibCount).toBe(2)
+      for (let i = 0; i < vbCount; i++) {
+        const at = vbAt + i * 24
+        const fieldsAt = at + 8 + mbuf.readUInt32LE(at + 8)
+        const dataAt = at + 16 + mbuf.readUInt32LE(at + 16)
+        expect(fieldsAt + mbuf.readUInt32LE(at + 12) * 56).toBeLessThanOrEqual(mbuf.length)
+        expect(dataAt + mbuf.readUInt32LE(at + 20)).toBeLessThanOrEqual(mbuf.length)
+      }
+      for (let i = 0; i < ibCount; i++) {
+        const at = ibAt + i * 24
+        expect(mbuf.readUInt32LE(at + 4)).toBe(2)
+        expect(at + 16 + mbuf.readUInt32LE(at + 16) + mbuf.readUInt32LE(at + 20)).toBeLessThanOrEqual(mbuf.length)
+      }
+    }
+    assertMbuf(legacy)
+    assertMbuf(baked)
+
+    // The copied MDAT draw calls reference both vertex streams and both index buffers of each
+    // mesh; an MBUF carrying only the first one leaves the renderer with an invalid buffer.
+    let sawOne = false
+    for (const block of resourceBlocks(baked).filter((b) => b.name === 'MDAT')) {
+      const kv = readKv3(baked.subarray(block.at, block.at + block.size))
+      const local: number[] = []
+      const visit = (node: any): void => {
+        if (node?.kind === 'object') {
+          for (const [k, v] of node.members) {
+            if (k === 'm_hBuffer' && v.kind === 'number') local.push(numberOf(kv, v))
+            else visit(v)
+          }
+        } else if (node?.kind === 'array') node.items.forEach(visit)
+      }
+      visit(kv.root)
+      expect(Math.max(...local)).toBeLessThan(2)
+      if (local.includes(1)) sawOne = true
+    }
+    expect(sawOne).toBe(true)
+  }, 60000)
 })

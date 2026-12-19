@@ -1167,44 +1167,64 @@ function truthField(node: Kv3Node | undefined): boolean {
   return false
 }
 
-function legacyMbuf(
-  vbCount: number,
-  vbStride: number,
-  fields: Array<{ name: string; semanticIndex: number; format: number; offset: number }>,
-  vbData: Buffer,
-  ibCount: number,
-  ibWidth: number,
-  ibData: Buffer
-): Buffer {
+interface LegacyVertexBuffer {
+  count: number
+  stride: number
+  fields: Array<{ name: string; semanticIndex: number; format: number; offset: number }>
+  data: Buffer
+}
+
+interface LegacyIndexBuffer {
+  count: number
+  width: number
+  data: Buffer
+}
+
+function legacyMbuf(vertices: LegacyVertexBuffer[], indices: LegacyIndexBuffer[]): Buffer {
   const VB_AT = 16
-  const IB_AT = 40
-  const FIELDS_AT = 64
-  const vbRawAt = FIELDS_AT + fields.length * 56
-  const ibRawAt = vbRawAt + vbData.length
-  const mbuf = Buffer.alloc(ibRawAt + ibData.length)
+  const vbEntriesEnd = VB_AT + vertices.length * 24
+  const fieldsAt = vbEntriesEnd
+  const fieldsSize = vertices.reduce((sum, vb) => sum + vb.fields.length * 56, 0)
+  const vbDataAt = fieldsAt + fieldsSize
+  const vbDataSize = vertices.reduce((sum, vb) => sum + vb.data.length, 0)
+  const IB_AT = vbDataAt + vbDataSize
+  const ibDataAt = IB_AT + indices.length * 24
+  const ibDataSize = indices.reduce((sum, ib) => sum + ib.data.length, 0)
+  const mbuf = Buffer.alloc(ibDataAt + ibDataSize)
   mbuf.writeUInt32LE(VB_AT, 0)
-  mbuf.writeUInt32LE(1, 4)
+  mbuf.writeUInt32LE(vertices.length, 4)
   mbuf.writeUInt32LE(IB_AT - 8, 8)
-  mbuf.writeUInt32LE(1, 12)
-  mbuf.writeUInt32LE(vbCount, VB_AT)
-  mbuf.writeUInt32LE(vbStride, VB_AT + 4)
-  mbuf.writeUInt32LE(FIELDS_AT - (VB_AT + 8), VB_AT + 8)
-  mbuf.writeUInt32LE(fields.length, VB_AT + 12)
-  mbuf.writeUInt32LE(vbRawAt - (VB_AT + 16), VB_AT + 16)
-  mbuf.writeUInt32LE(vbData.length, VB_AT + 20)
-  fields.forEach((f, k) => {
-    const at = FIELDS_AT + k * 56
-    mbuf.write(f.name.slice(0, 31), at, 'ascii')
-    mbuf.writeUInt32LE(f.semanticIndex, at + 32)
-    mbuf.writeUInt32LE(f.format, at + 36)
-    mbuf.writeUInt32LE(f.offset, at + 40)
+  mbuf.writeUInt32LE(indices.length, 12)
+  let fieldCursor = fieldsAt
+  let vbDataCursor = vbDataAt
+  vertices.forEach((vb, i) => {
+    const at = VB_AT + i * 24
+    mbuf.writeUInt32LE(vb.count, at)
+    mbuf.writeUInt32LE(vb.stride, at + 4)
+    mbuf.writeUInt32LE(fieldCursor - (at + 8), at + 8)
+    mbuf.writeUInt32LE(vb.fields.length, at + 12)
+    mbuf.writeUInt32LE(vbDataCursor - (at + 16), at + 16)
+    mbuf.writeUInt32LE(vb.data.length, at + 20)
+    for (const f of vb.fields) {
+      mbuf.write(f.name.slice(0, 31), fieldCursor, 'ascii')
+      mbuf.writeUInt32LE(f.semanticIndex, fieldCursor + 32)
+      mbuf.writeUInt32LE(f.format, fieldCursor + 36)
+      mbuf.writeUInt32LE(f.offset, fieldCursor + 40)
+      fieldCursor += 56
+    }
+    vb.data.copy(mbuf, vbDataCursor)
+    vbDataCursor += vb.data.length
   })
-  mbuf.writeUInt32LE(ibCount, IB_AT)
-  mbuf.writeUInt32LE(ibWidth, IB_AT + 4)
-  mbuf.writeUInt32LE(ibRawAt - (IB_AT + 16), IB_AT + 16)
-  mbuf.writeUInt32LE(ibData.length, IB_AT + 20)
-  vbData.copy(mbuf, vbRawAt)
-  ibData.copy(mbuf, ibRawAt)
+  let ibDataCursor = ibDataAt
+  indices.forEach((ib, i) => {
+    const at = IB_AT + i * 24
+    mbuf.writeUInt32LE(ib.count, at)
+    mbuf.writeUInt32LE(ib.width, at + 4)
+    mbuf.writeUInt32LE(ibDataCursor - (at + 16), at + 16)
+    mbuf.writeUInt32LE(ib.data.length, at + 20)
+    ib.data.copy(mbuf, ibDataCursor)
+    ibDataCursor += ib.data.length
+  })
   return mbuf
 }
 
@@ -1289,61 +1309,71 @@ export function modernStaticWearableForHost(
       const row = meshes.items[meshIndex]
       if (row?.kind !== 'object') return model
       const dataAt = int(ctrlKv, get(row, 'm_nDataBlock'))
-      const vbNode = list(get(row, 'm_vertexBuffers'))[0]
-      const ibNode = list(get(row, 'm_indexBuffers'))[0]
-      if (dataAt < 0 || blocks[dataAt]?.name !== 'MDAT' || !vbNode || !ibNode) return model
-      const vbAt = int(ctrlKv, get(vbNode, 'm_nBlockIndex'))
-      const ibAt = int(ctrlKv, get(ibNode, 'm_nBlockIndex'))
-      const vbBlock = blocks[vbAt]
-      const ibBlock = blocks[ibAt]
-      if (!vbBlock || !ibBlock) return model
-      const vbCount = int(ctrlKv, get(vbNode, 'm_nElementCount'))
-      const vbStride = int(ctrlKv, get(vbNode, 'm_nElementSizeInBytes'))
-      const ibCount = int(ctrlKv, get(ibNode, 'm_nElementCount'))
-      const ibWidth = int(ctrlKv, get(ibNode, 'm_nElementSizeInBytes'))
-      let fields = list(get(vbNode, 'm_inputLayoutFields')).map((f) => ({
-        name: text(get(f, 'm_pSemanticName')),
-        semanticIndex: int(ctrlKv, get(f, 'm_nSemanticIndex')),
-        format: int(ctrlKv, get(f, 'm_Format')),
-        offset: int(ctrlKv, get(f, 'm_nOffset'))
-      }))
-      if (vbCount <= 0 || vbStride <= 0 || ibCount <= 0 || (ibWidth !== 2 && ibWidth !== 4) || fields.length === 0) return model
-      const vbRaw = baked.subarray(vbBlock.at, vbBlock.at + vbBlock.size)
-      const ibRaw = baked.subarray(ibBlock.at, ibBlock.at + ibBlock.size)
-      let vbData: Buffer
-      let ibData: Buffer
-      if (truthField(get(vbNode, 'm_bMeshoptCompressed'))) {
-        vbData = Buffer.alloc(vbCount * vbStride)
-        MeshoptDecoder.decodeVertexBuffer(vbData, vbCount, vbStride, vbRaw)
-      } else {
-        if (vbRaw.length < vbCount * vbStride) return model
-        vbData = Buffer.from(vbRaw.subarray(0, vbCount * vbStride))
-      }
-      // Old-layout MBUF stores the packed 4-byte tangent frame (dxgi 28); the modern layout
-      // writes the same direction in one 32-bit packed word (dxgi 42). Convert it back.
-      const normalField = fields.find((f) => f.name.toUpperCase() === 'NORMAL')
-      if (normalField && normalField.format === 42) {
-        if (normalField.offset + 4 > vbStride) return model
-        for (let n = 0; n < vbCount; n++) {
-          const at = n * vbStride + normalField.offset
-          const frame = decodePackedFrame(vbData, at)
-          const enc = encodeFrame(frame.normal, frame.tangent, frame.left)
-          vbData[at] = enc[0]; vbData[at + 1] = enc[1]; vbData[at + 2] = enc[2]; vbData[at + 3] = enc[3]
-        }
-        fields = fields.map((f) => (f === normalField ? { ...f, format: 28 } : f))
-      }
-      if (truthField(get(ibNode, 'm_bMeshoptCompressed'))) {
-        ibData = Buffer.alloc(ibCount * ibWidth)
-        if (truthField(get(ibNode, 'm_bMeshoptIndexSequence'))) {
-          MeshoptDecoder.decodeIndexSequence(ibData, ibCount, ibWidth, ibRaw)
+      const vbNodes = list(get(row, 'm_vertexBuffers'))
+      const ibNodes = list(get(row, 'm_indexBuffers'))
+      if (dataAt < 0 || blocks[dataAt]?.name !== 'MDAT' || vbNodes.length === 0 || ibNodes.length === 0) return model
+      const legacyVbs: LegacyVertexBuffer[] = []
+      for (const vbNode of vbNodes) {
+        const vbAt = int(ctrlKv, get(vbNode, 'm_nBlockIndex'))
+        const vbBlock = blocks[vbAt]
+        if (!vbBlock) return model
+        const vbCount = int(ctrlKv, get(vbNode, 'm_nElementCount'))
+        const vbStride = int(ctrlKv, get(vbNode, 'm_nElementSizeInBytes'))
+        let fields = list(get(vbNode, 'm_inputLayoutFields')).map((f) => ({
+          name: text(get(f, 'm_pSemanticName')),
+          semanticIndex: int(ctrlKv, get(f, 'm_nSemanticIndex')),
+          format: int(ctrlKv, get(f, 'm_Format')),
+          offset: int(ctrlKv, get(f, 'm_nOffset'))
+        }))
+        if (vbCount <= 0 || vbStride <= 0 || fields.length === 0) return model
+        const vbRaw = baked.subarray(vbBlock.at, vbBlock.at + vbBlock.size)
+        let vbData: Buffer
+        if (truthField(get(vbNode, 'm_bMeshoptCompressed'))) {
+          vbData = Buffer.alloc(vbCount * vbStride)
+          MeshoptDecoder.decodeVertexBuffer(vbData, vbCount, vbStride, vbRaw)
         } else {
-          MeshoptDecoder.decodeIndexBuffer(ibData, ibCount, ibWidth, ibRaw)
+          if (vbRaw.length < vbCount * vbStride) return model
+          vbData = Buffer.from(vbRaw.subarray(0, vbCount * vbStride))
         }
-      } else {
-        if (ibRaw.length < ibCount * ibWidth) return model
-        ibData = Buffer.from(ibRaw.subarray(0, ibCount * ibWidth))
+        // Old-layout MBUF stores the packed 4-byte tangent frame (dxgi 28); the modern layout
+        // writes the same direction in one 32-bit packed word (dxgi 42). Convert it back.
+        const normalField = fields.find((f) => f.name.toUpperCase() === 'NORMAL')
+        if (normalField && normalField.format === 42) {
+          if (normalField.offset + 4 > vbStride) return model
+          for (let n = 0; n < vbCount; n++) {
+            const at = n * vbStride + normalField.offset
+            const frame = decodePackedFrame(vbData, at)
+            const enc = encodeFrame(frame.normal, frame.tangent, frame.left)
+            vbData[at] = enc[0]; vbData[at + 1] = enc[1]; vbData[at + 2] = enc[2]; vbData[at + 3] = enc[3]
+          }
+          fields = fields.map((f) => (f === normalField ? { ...f, format: 28 } : f))
+        }
+        legacyVbs.push({ count: vbCount, stride: vbStride, fields, data: vbData })
       }
-      const mbuf = legacyMbuf(vbCount, vbStride, fields, vbData, ibCount, ibWidth, ibData)
+      const legacyIbs: LegacyIndexBuffer[] = []
+      for (const ibNode of ibNodes) {
+        const ibAt = int(ctrlKv, get(ibNode, 'm_nBlockIndex'))
+        const ibBlock = blocks[ibAt]
+        if (!ibBlock) return model
+        const ibCount = int(ctrlKv, get(ibNode, 'm_nElementCount'))
+        const ibWidth = int(ctrlKv, get(ibNode, 'm_nElementSizeInBytes'))
+        if (ibCount <= 0 || (ibWidth !== 2 && ibWidth !== 4)) return model
+        const ibRaw = baked.subarray(ibBlock.at, ibBlock.at + ibBlock.size)
+        let ibData: Buffer
+        if (truthField(get(ibNode, 'm_bMeshoptCompressed'))) {
+          ibData = Buffer.alloc(ibCount * ibWidth)
+          if (truthField(get(ibNode, 'm_bMeshoptIndexSequence'))) {
+            MeshoptDecoder.decodeIndexSequence(ibData, ibCount, ibWidth, ibRaw)
+          } else {
+            MeshoptDecoder.decodeIndexBuffer(ibData, ibCount, ibWidth, ibRaw)
+          }
+        } else {
+          if (ibRaw.length < ibCount * ibWidth) return model
+          ibData = Buffer.from(ibRaw.subarray(0, ibCount * ibWidth))
+        }
+        legacyIbs.push({ count: ibCount, width: ibWidth, data: ibData })
+      }
+      const mbuf = legacyMbuf(legacyVbs, legacyIbs)
       const dataBlock = meshBlocks.length
       meshBlocks.push({ name: 'MDAT', data: baked.subarray(blocks[dataAt].at, blocks[dataAt].at + blocks[dataAt].size) })
       const vbibBlock = meshBlocks.length
