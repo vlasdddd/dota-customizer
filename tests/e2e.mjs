@@ -493,6 +493,9 @@ async function run() {
     const mapIndex = vpkMod.parseVpkIndex(mapBytes)
     const mapPaths = mapIndex.entries.map((e) => e.path)
     assert(mapPaths.includes('maps/dota.vmap_c'), 'terrain map vmap is renamed to stock maps/dota.vmap_c')
+    for (const shared of ['maps/dota.gnv', 'maps/dota.vhcg', 'maps/dota.trm', 'maps/dota/world_visibility.vvis_c', 'maps/dota/world_physics.vrman_c', 'maps/dota/world_physics.vmdl_c']) {
+      assert(mapPaths.includes(shared), `terrain map keeps shared base map file ${shared}`)
+    }
     assert(mapPaths.every((p) => !/dota_spring/i.test(p)), 'terrain entries carry no dota_spring paths')
     assert(mapPaths.length > 900, `terrain maps/dota.vpk carries the whole terrain overlay (${mapPaths.length} entries, ${(mapBytes.length / 1024 / 1024).toFixed(1)} MB)`)
     const mapArchive = new vpkMod.VpkArchive(mapPath)

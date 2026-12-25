@@ -23,7 +23,7 @@ export function WindowBar(): JSX.Element {
       <div className="flex items-center gap-2.5">
         <BrandMark size={22} />
         <span className="bg-gradient-to-r from-white via-[#fff1d2] to-[#bdcaff] bg-clip-text text-[11px] font-extrabold uppercase tracking-[0.22em] text-transparent">Dota Customizer</span>
-        <span className="rounded-full border border-ember-400/25 bg-ember-400/10 px-2 py-0.5 text-[9.5px] font-extrabold tracking-wider text-ember-300">v0.1.4</span>
+        <span className="rounded-full border border-ember-400/25 bg-ember-400/10 px-2 py-0.5 text-[9.5px] font-extrabold tracking-wider text-ember-300">v0.1.5</span>
       </div>
       <div className="no-drag flex h-full items-stretch">
         <button

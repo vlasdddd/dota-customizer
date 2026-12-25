@@ -66,6 +66,13 @@ function setup() {
 
   // Мини-архив ландшафта: maps/dota_test.vmap_c + общие файлы maps/dota/... и один собственный путь.
   fs.mkdirSync(path.join(gameDir, 'maps'), { recursive: true })
+  const baseMapVpk = buildVpk([
+    { path: 'maps/dota.vmap_c', data: Buffer.from('stock-vmap-bytes') },
+    { path: 'maps/dota/shared_base.bin', data: Buffer.from('base-shared') },
+    { path: 'maps/dota.gnv', data: Buffer.from('base-gnv') },
+    { path: 'maps/dota/worldnodes/stock_base.vmdl_c', data: Buffer.from('base-worldnode') }
+  ])
+  fs.writeFileSync(path.join(gameDir, 'maps', 'dota.vpk'), baseMapVpk)
   const mapVpk = buildVpk([
     { path: 'maps/dota_test.vmap_c', data: Buffer.from('vmap-bytes') },
     { path: 'maps/dota/world.vwrld_c', data: Buffer.from('world-bytes') },
@@ -271,7 +278,12 @@ describe('PackInstaller: применение, резервные копии, в
     expect(mapArchive.has('maps/dota.vmap_c')).toBe(true)
     expect(mapArchive.has('maps/dota/world.vwrld_c')).toBe(true)
     expect(mapArchive.has('maps/dota/extra.bin')).toBe(true)
+    // Ландшафт накладывается на базовую карту: её общие файлы (физика, навигация, камера) остаются.
+    expect(mapArchive.has('maps/dota/shared_base.bin')).toBe(true)
+    expect(mapArchive.has('maps/dota.gnv')).toBe(true)
+    expect(mapArchive.has('maps/dota/worldnodes/stock_base.vmdl_c')).toBe(false)
     expect(mapArchive.read('maps/dota.vmap_c')?.toString()).toBe('vmap-bytes')
+    expect(mapArchive.read('maps/dota/world.vwrld_c')?.toString()).toBe('world-bytes')
     mapArchive.close()
     expect(ctx.db.getInstalled()?.slot).toBe(0)
 

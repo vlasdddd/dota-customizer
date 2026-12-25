@@ -303,62 +303,82 @@ export function movedTerrainPath(p: string, word: string): string {
   return p
 }
 
-/** Собирает maps/dota.vpk из карты Dota: переносит terrain paths и встраивает выбранную погоду в световые зоны. */
+/** Собирает maps/dota.vpk из базовой карты Dota и выбранного ландшафта: переносит terrain paths,
+ * сохраняет общие файлы базовой карты и встраивает выбранную погоду в световые зоны. */
 export function buildTerrainVpk(
   mapVpkPath: string,
   word: string | null,
   weatherParticle: string | null = null,
-  weatherMapPath?: string
+  baseMapPath?: string
 ): { buffer: Buffer; entryCount: number; entries: string[]; sizeBytes: number } {
   if (word && !/^[a-z0-9_]+$/i.test(word)) throw new Error('Некорректное имя ландшафта')
   const src = new VpkArchive(mapVpkPath)
-  let weatherMap: VpkArchive | null = null
+  const sourceResolved = path.resolve(mapVpkPath).toLowerCase()
+  let base: VpkArchive | null = null
+  if (baseMapPath && path.resolve(baseMapPath).toLowerCase() !== sourceResolved && fs.existsSync(baseMapPath)) {
+    base = new VpkArchive(baseMapPath)
+  }
   try {
+    const weatherMap = base ?? src
     const sourceLumps = weatherParticle
       ? src.list().filter((entry) => entry.path.toLowerCase().endsWith('.vents_c')).map((entry) => src.read(entry.path)).filter((bytes): bytes is Buffer => !!bytes)
       : []
     const fallbackType = weatherParticle ? weatherFallbackType(sourceLumps) : null
     let profiles = new Map()
     if (weatherParticle) {
-      weatherMap = new VpkArchive(weatherMapPath || mapVpkPath)
       const defaultLumps = weatherMap.list()
         .filter((entry) => entry.path.toLowerCase().endsWith('.vents_c'))
-        .map((entry) => weatherMap!.read(entry.path))
+        .map((entry) => weatherMap.read(entry.path))
         .filter((bytes): bytes is Buffer => !!bytes)
       const weatherType = WEATHER_TYPE_BY_PARTICLE.get(weatherParticle)
       if (!weatherType) throw new Error(`Неизвестная погодная частица из Dota: ${weatherParticle}`)
       profiles = weatherProfiles(defaultLumps, weatherType)
       if (profiles.size < 4) throw new Error(`В maps/dota.vpk не найдены все световые профили для погоды ${weatherParticle}`)
     }
-    const entries: VpkWriteEntry[] = []
-    let weatherZones = 0
+    // A terrain archive is an overlay: it carries its own world/entities, while the base map
+    // archive supplies shared map files (visibility, physics, navigation/camera data). Replacing
+    // the base archive with only the terrain entries drops those files and breaks movement/camera.
+    const merged = new Map<string, { path: string; data: Buffer }>()
+    if (base) {
+      for (const entry of base.list()) {
+        const lower = entry.path.toLowerCase()
+        if (lower.startsWith('maps/dota/worldnodes/')) continue
+        if (lower.startsWith('maps/dota/entities/') && lower.endsWith('.vmdl_c')) continue
+        const data = base.read(entry.path)
+        if (!data) throw new Error(`Не удалось прочитать ${entry.path} из ${path.basename(baseMapPath!)}`)
+        merged.set(lower, { path: entry.path, data })
+      }
+    }
     for (const entry of src.list()) {
       const target = word ? movedTerrainPath(entry.path, word) : entry.path
       let data = src.read(entry.path)
       if (!data) throw new Error(`Не удалось прочитать ${entry.path} из ${path.basename(mapVpkPath)}`)
-      // Terrain maps name each other by maps/dota_<word>/... paths inside the compiled files. Renaming
-      // only the VPK entry paths leaves the terrain's world/entities/navigation references dangling, so
-      // the game loads the shell but the map has no walkable nav/entities.
+      // Terrain maps name each other by maps/dota_<word>/... paths inside the compiled files.
+      // Rename those references as well so no terrain-specific paths remain in the map.
       if (word && entry.path.toLowerCase().endsWith('_c')) {
         data = renamed(data, (s) => movedTerrainPath(s, word))
       }
+      merged.set(target.toLowerCase(), { path: target, data })
+    }
+    let weatherZones = 0
+    for (const entry of merged.values()) {
       if (weatherParticle && entry.path.toLowerCase().endsWith('.vents_c')) {
         const weatherTypeId = WEATHER_TYPE_BY_PARTICLE.get(weatherParticle) ?? null
-        const applied = applyWeatherToEntityLump(data, weatherParticle, profiles, fallbackType, weatherTypeId)
-        data = applied.data
+        const applied = applyWeatherToEntityLump(entry.data, weatherParticle, profiles, fallbackType, weatherTypeId)
+        entry.data = applied.data
         weatherZones += applied.zones
       }
-      entries.push({ path: target, data })
     }
     if (weatherParticle && weatherZones === 0) throw new Error('На карте не найдены световые зоны для погодного эффекта')
-    if (entries.length === 0) throw new Error(`Архив ландшафта ${path.basename(mapVpkPath)} пуст`)
+    if (merged.size === 0) throw new Error(`Архив ландшафта ${path.basename(mapVpkPath)} пуст`)
+    const entries: VpkWriteEntry[] = [...merged.values()].map((e) => ({ path: e.path, data: e.data }))
     const buffer = buildVpk(entries)
     const verified = verifyVpkBuffer(buffer)
     if (!verified.ok) throw new Error(verified.error || 'Проверка VPK ландшафта не пройдена')
     return { buffer, entryCount: entries.length, entries: entries.map((e) => e.path), sizeBytes: buffer.length }
   } finally {
     src.close()
-    weatherMap?.close()
+    base?.close()
   }
 }
 
@@ -691,7 +711,7 @@ export class PackInstaller {
       ? path.join(info.gameDir, 'maps', `dota_${terrainWord}.vpk`)
       : weatherParticle ? defaultMapPath : null
     if (terrainWord && mapSourcePath && !fs.existsSync(mapSourcePath)) missing.push(`не найден архив ландшафта maps/dota_${terrainWord}.vpk`)
-    if (weatherParticle && !fs.existsSync(defaultMapPath)) missing.push('не найден базовый архив maps/dota.vpk для погодных профилей')
+    if (needsMapVpk && !fs.existsSync(defaultMapPath)) missing.push('не найден базовый архив maps/dota.vpk для сборки карты')
     if (missing.length > 0) {
       step('files', 'Файлы игры и ресурсы', 'error', missing.slice(0, 3).join('; '))
       return this.fail('install', checks, `Проверка файлов игры не пройдена: ${missing[0]}`, plan, plan.warnings)
@@ -1244,7 +1264,7 @@ export class PackInstaller {
         if (!verified.ok) throw new Error(verified.error || 'Проверка собранного VPK не пройдена')
       }
       if (mapSourcePath && needsMapVpk) {
-        mapBuild = buildTerrainVpk(mapSourcePath, terrainWord, weatherParticle, weatherParticle ? defaultMapPath : undefined)
+        mapBuild = buildTerrainVpk(mapSourcePath, terrainWord, weatherParticle, defaultMapPath)
         const mapOwner = terrainPlan || plan.plans.find((p) => p.weatherParticle && (p.status === 'ready' || p.status === 'partial'))
         if (mapOwner) appliedByConfig.set(mapOwner.config.id, (appliedByConfig.get(mapOwner.config.id) ?? 0) + mapBuild.entryCount)
       }

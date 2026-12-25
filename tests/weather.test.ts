@@ -119,6 +119,34 @@ describe.skipIf(!fs.existsSync(STOCK))('Категория погоды из р�
       map.close()
     }
   })
+
+  it('сохраняет общие файлы базовой карты при установке ландшафта', () => {
+    const rain = data.items['10706']!
+    const springPath = path.join(mapsDir, 'dota_spring.vpk')
+    const built = buildTerrainVpk(springPath, 'spring', rain.apply.weatherParticle, path.join(mapsDir, 'dota.vpk'))
+    const temp = path.join(os.tmpdir(), `dc-terrain-base-${process.pid}.vpk`)
+    tempFiles.push(temp)
+    fs.writeFileSync(temp, built.buffer)
+    const map = new VpkArchive(temp)
+    try {
+      // Без этих файлов базовая карта теряет видимость/физику/навигацию: камера приближается, герой не ходит.
+      for (const p of [
+        'maps/dota.gnv',
+        'maps/dota.vhcg',
+        'maps/dota.trm',
+        'maps/dota/world_visibility.vvis_c',
+        'maps/dota/world_physics.vrman_c',
+        'maps/dota/world_physics.vmdl_c'
+      ]) expect(map.has(p), `terrain map keeps base map file ${p}`).toBe(true)
+      expect(map.has('maps/dota.vmap_c')).toBe(true)
+      expect(map.list().some((e) => /dota_spring/i.test(e.path))).toBe(false)
+      expect(built.entryCount).toBeGreaterThan(1078)
+      expect(built.entries).toContain('maps/dota/worldnodes/n0_lr0_c94_s_cb_mesh.vmdl_c')
+      expect(weatherEffects(map).some((e) => e.effect === rain.apply.weatherParticle)).toBe(true)
+    } finally {
+      map.close()
+    }
+  })
 })
 
 afterAll(() => {
