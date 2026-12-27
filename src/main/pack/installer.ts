@@ -22,7 +22,7 @@ import { compiledPathFor } from '../catalog/build'
 import { asModel } from '../game/model-anim'
 import { renamed } from '../game/resource-rename'
 import { references, resourceBlock, resourceBlocks } from '../game/resource'
-import { readKv3 } from '../game/kv3'
+import { readKv3, numberOf, setNumber } from '../game/kv3'
 import { writeKv3 } from '../game/kv3-write'
 import { applyWeatherToEntityLump, weatherFallbackType, weatherProfiles } from '../game/map-weather'
 import { WEATHER_TYPE_BY_PARTICLE } from '../game/weather'
@@ -263,9 +263,17 @@ function retargetHookProjectileParticle(file: Buffer, fromModel: string, toModel
     const kv = readKv3(block.data)
     const clearSlot = (node: typeof kv.root): void => {
       if (node.kind === 'object') {
+        const cls = node.members.get('_class')
+        const isModelRenderer = cls?.kind === 'string' && cls.value === 'C_OP_RenderModels'
         for (const [key, value] of node.members) {
-          if (key === 'm_EconSlotName' && value.kind === 'string' && value.value) value.value = ''
-          else clearSlot(value)
+          if (isModelRenderer && key === 'm_EconSlotName' && value.kind === 'string') {
+            // Blank disables the economy-slot override so the fixed hook-only model is used.
+            value.value = ''
+          } else if (isModelRenderer && key === 'm_nModelCP' && value.kind === 'number') {
+            // The model override control point would copy the entity at CP7 (Pudge himself) when
+            // the economy-slot override is blank; -1 disables it so only m_ModelList is rendered.
+            setNumber(kv, value, -1)
+          } else clearSlot(value)
         }
       } else if (node.kind === 'array') {
         for (const item of node.items) clearSlot(item)
@@ -275,6 +283,41 @@ function retargetHookProjectileParticle(file: Buffer, fromModel: string, toModel
     out = block.replace(writeKv3(kv))
   } catch { /* a particle without DATA stays with the renamed reference */ }
   return out
+}
+
+/**
+ * Arcana Dismember's shared chain/hook glow ropes take their colour from control point 15, whose
+ * fallback preview colour is pure white. Without the arcana modifier the ability does not feed the
+ * red style colour into that control point, so the ropes show a white aura. Tint their remapped
+ * output warm red directly.
+ */
+function tintArcanaDismemberAmbient(file: Buffer): Buffer | null {
+  try {
+    const block = resourceBlock(file, 'DATA')
+    const kv = readKv3(block.data)
+    let changed = false
+    const tint = [1, 0.3, 0.14]
+    const walk = (node: typeof kv.root): void => {
+      if (node.kind === 'object') {
+        const cls = node.members.get('_class')
+        const cp = node.members.get('m_nCPInput')
+        const out = node.members.get('m_vOutputMax')
+        if (cls?.kind === 'string' && cls.value === 'C_INIT_RemapCPtoVector'
+          && cp?.kind === 'number' && Math.trunc(numberOf(kv, cp)) === 15 && out?.kind === 'array') {
+          out.items.forEach((item, i) => {
+            if (i < tint.length && item.kind === 'number' && setNumber(kv, item, tint[i])) changed = true
+          })
+        }
+        for (const value of node.members.values()) walk(value)
+      } else if (node.kind === 'array') {
+        for (const item of node.items) walk(item)
+      }
+    }
+    walk(kv.root)
+    return changed ? block.replace(writeKv3(kv)) : null
+  } catch {
+    return null
+  }
 }
 
 export function withRingLine(text: string, on: boolean): string {
@@ -1378,6 +1421,16 @@ export class PackInstaller {
             addedHook = true
           }
           if (addedHook) entries.push({ path: `${PUDGE_HOOK_PROJECTILE_MODEL}_c`, data: pudgeHookOnly })
+        }
+        if (replacedParticles.has('particles/units/heroes/hero_pudge/pudge_dismember_null.vpcf')) {
+          for (const ambientPath of [
+            'particles/econ/items/pudge/pudge_arcana/shared/pudge_arcana_dismember_chain_ambient.vpcf_c',
+            'particles/econ/items/pudge/pudge_arcana/shared/pudge_arcana_dismember_hook_ambient.vpcf_c'
+          ]) {
+            const source = archive.read(ambientPath)
+            const tinted = source ? tintArcanaDismemberAmbient(source) : null
+            if (tinted) entries.push({ path: ambientPath, data: tinted })
+          }
         }
         if (plan.soundSwaps.length > 0 || plan.voiceCues.length > 0) {
           const existingPaths = new Set(entries.map((e) => e.path))

@@ -6,7 +6,7 @@ import { VpkArchive } from '../src/main/game/vpk'
 import { staticWearableForHost } from '../src/main/game/model-static-wearable'
 import { breakParticleCycles, PackInstaller } from '../src/main/pack/installer'
 import { references, resourceBlock, resourceBlocks } from '../src/main/game/resource'
-import { readKv3 } from '../src/main/game/kv3'
+import { readKv3, numberOf } from '../src/main/game/kv3'
 import { modelAttachmentBones, modelBoneNames } from '../src/main/game/model-attachments'
 import { buildCatalog } from '../src/main/catalog/build'
 import { Db } from '../src/main/db'
@@ -231,6 +231,39 @@ describe.skipIf(!fs.existsSync(STOCK))('Pudge fixes', () => {
         const root = readKv3(resourceBlock(particle!, 'DATA').data).root
         const renderer = root.kind === 'object' ? (root.members.get('m_Renderers') as any)?.items?.[0] : undefined
         expect(renderer?.members?.get('m_EconSlotName')?.value).toBe('')
+        const modelCp = renderer?.members?.get('m_nModelCP')
+        expect(modelCp?.kind === 'number' ? numberOf(readKv3(resourceBlock(particle!, 'DATA').data), modelCp) : null).toBe(-1)
+      }
+
+      // Arcana Dismember's shared glow ropes read their colour from CP15, whose fallback in our
+      // file-only install is white. They are tinted warm red so chains do not get a white aura.
+      for (const ambientPath of [
+        'particles/econ/items/pudge/pudge_arcana/shared/pudge_arcana_dismember_chain_ambient.vpcf_c',
+        'particles/econ/items/pudge/pudge_arcana/shared/pudge_arcana_dismember_hook_ambient.vpcf_c'
+      ]) {
+        expect(installed.has(ambientPath), ambientPath).toBe(true)
+        const ambient = installed.read(ambientPath)!
+        const kv = readKv3(resourceBlock(ambient, 'DATA').data)
+        let max: number[] | null = null
+        const walk = (node: any): void => {
+          if (!node) return
+          if (node.kind === 'object') {
+            const cls = node.members.get('_class')
+            const cp = node.members.get('m_nCPInput')
+            const out = node.members.get('m_vOutputMax')
+            if (cls?.value === 'C_INIT_RemapCPtoVector' && cp?.kind === 'number'
+              && Math.trunc(numberOf(kv, cp)) === 15 && out?.kind === 'array') {
+              max = out.items.map((x: any) => (x.kind === 'number' ? numberOf(kv, x) : NaN))
+            }
+            for (const value of node.members.values()) walk(value)
+          } else if (node.kind === 'array') {
+            for (const item of node.items) walk(item)
+          }
+        }
+        walk(kv.root)
+        expect(max, ambientPath).not.toBeNull()
+        expect(max![0]).toBeGreaterThan(max![1])
+        expect(max![1]).toBeLessThan(0.6)
       }
 
       // All Dismember gib variants (not only the default one) call the stock pudge_dismember_null
