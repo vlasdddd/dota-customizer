@@ -48,12 +48,39 @@ function legacyPositionBounds(model: Buffer): { min: number[]; max: number[] } {
   return { min, max }
 }
 
+/** Sequence names in local order and their activity lists, read from ASEQ. */
+function sequenceFacts(model: Buffer): { names: string[]; activity: (name: string) => string[] } {
+  const kv = readKv3(resourceBlock(model, 'ASEQ').data)
+  const root = kv.root.kind === 'object' ? kv.root : null
+  const namesNode = root?.members.get('m_localSequenceNameArray')
+  const names = namesNode?.kind === 'array'
+    ? namesNode.items.map((x) => (x.kind === 'string' ? x.value : ''))
+    : []
+  const byName = new Map<string, string[]>()
+  const descs = root?.members.get('m_localS1SeqDescArray')
+  for (const desc of descs?.kind === 'array' ? descs.items : []) {
+    if (desc.kind !== 'object') continue
+    const nameNode = desc.members.get('m_sName')
+    const name = nameNode?.kind === 'string' ? nameNode.value : ''
+    const actsNode = desc.members.get('m_activityArray')
+    const acts = actsNode?.kind === 'array'
+      ? actsNode.items.map((a) => {
+        if (a.kind !== 'object') return ''
+        const n = a.members.get('m_name')
+        return n?.kind === 'string' ? n.value : ''
+      })
+      : []
+    if (name) byName.set(name, acts)
+  }
+  return { names, activity: (name) => byName.get(name) ?? [] }
+}
+
 describe.skipIf(!fs.existsSync(STOCK))('Pudge fixes', () => {
   const archive = new VpkArchive(STOCK)
   const read = (p: string) => archive.read(p)!
   afterAll(() => archive.close())
 
-  it('Golden Ripper hook is rebound to the arm weapon bone instead of the arcana hh_base hook motion', () => {
+  it('Golden Ripper keeps the arcana hook socket hh_base, and falls back to weapon_rt_1 on a plain body', () => {
     const host = read('models/items/pudge/arcana/pudge_arcana_base.vmdl_c')
     const hook = read('models/items/pudge/harpoon_hook/mesh/harpoon_hook.vmdl_c')
     const out = staticWearableForHost(hook, host)
@@ -61,15 +88,28 @@ describe.skipIf(!fs.existsSync(STOCK))('Pudge fixes', () => {
     expect(resourceBlocks(out).some((b) => b.name === 'AGRP' || b.name === 'ANIM')).toBe(false)
     const names = [...modelBoneNames(out)]
     expect(names).toContain('weapon_rt_1')
-    expect(names).not.toContain('hh_base')
+    // The arcana body animates hh_base in its harpoon clips and that bone is the arm socket.
+    expect(names).toContain('hh_base')
     expect(names).not.toContain('hh_base_bot')
-    expect(names).not.toContain('hh_pronga_01')
+    expect(names.some((n) => /^hh_prong/i.test(n))).toBe(false)
+    expect(modelAttachmentBones(out).get('attach_harpoon_base')).toEqual(['hh_base'])
     // The hook keeps its authored rest pose (inside the arm socket); the item's standalone
     // idle clip rotated it away from the hole.
     const rawBounds = legacyPositionBounds(hook)
     const bakedBounds = legacyPositionBounds(out)
     expect(bakedBounds.min.map((v) => Math.round(v))).toEqual(rawBounds.min.map((v) => Math.round(v)))
     expect(bakedBounds.max.map((v) => Math.round(v))).toEqual(rawBounds.max.map((v) => Math.round(v)))
+
+    // The plain Pudge body has no hh_base: there the hook follows the right-hand weapon bone.
+    const plainHost = read('models/heroes/pudge/pudge.vmdl_c')
+    const plainOut = staticWearableForHost(hook, plainHost)
+    const plainNames = [...modelBoneNames(plainOut)]
+    expect(plainNames).toContain('weapon_rt_1')
+    expect(plainNames).not.toContain('hh_base')
+    expect(plainNames.some((n) => /^hh_prong/i.test(n))).toBe(false)
+    expect(modelAttachmentBones(plainOut).get('attach_harpoon_base')).toEqual(['weapon_rt_1'])
+    const plainBounds = legacyPositionBounds(plainOut)
+    expect(plainBounds.min.map((v) => Math.round(v))).toEqual(rawBounds.min.map((v) => Math.round(v)))
   })
 
   it('Pudge arcana Dismember breaks the indirect recursion through its stock parent particles', () => {
@@ -91,11 +131,14 @@ describe.skipIf(!fs.existsSync(STOCK))('Pudge fixes', () => {
     }
   })
 
-  it('Golden Ripper bracer и финальная модель хука не возвращают кости hh_*, а эффект следует за weapon_rt_1', async () => {
+  it("Golden Ripper bracer, arcana hook and final model bind to hh_base, and harpoon clips drive it", async () => {
     const host = read('models/items/pudge/arcana/pudge_arcana_base.vmdl_c')
+    const hostBones = modelBoneNames(host)
     const bracer = read('models/items/pudge/harpoon_hook/mesh/harpoon_hook_bracer.vmdl_c')
     const staticBracer = staticWearableForHost(bracer, host)
-    expect([...modelBoneNames(staticBracer)].some((n) => /^hh_/i.test(n))).toBe(false)
+    const bracerBones = [...modelBoneNames(staticBracer)]
+    expect(bracerBones.every((n) => hostBones.has(n))).toBe(true)
+    expect(bracerBones.some((n) => /^hh_prong|^hh_base_bot/i.test(n))).toBe(false)
 
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-pudge-hook-'))
     let db: Db | null = null
@@ -126,7 +169,13 @@ describe.skipIf(!fs.existsSync(STOCK))('Pudge fixes', () => {
       db.saveConfig({
         category: 'heroes', targetId: 'pudge', title: 'Pudge', subtitle: '', imageUrl: '',
         selections: [
+          { slot: 'head', itemId: '26084', itemName: 'Cursed Cryptbreaker - Head', imageUrl: '', support: 'full' },
+          { slot: 'shoulder', itemId: '7742', itemName: 'Golden Scavenging Guttleslug', imageUrl: '', support: 'full' },
+          { slot: 'arms', itemId: '13789', itemName: "Pudge's Bare Arm", imageUrl: '', support: 'full' },
           { slot: 'weapon', itemId: '8038', itemName: "Golden Ripper's Reel", imageUrl: '', support: 'full' },
+          { slot: 'offhand_weapon', itemId: '26086', itemName: 'Cursed Cryptbreaker - Off-Hand Weapon', imageUrl: '', support: 'full' },
+          { slot: 'back', itemId: '29687', itemName: 'Feast of Abscession - Back', imageUrl: '', support: 'full' },
+          { slot: 'belt', itemId: '7991', itemName: 'Belt of the Royal Butcher', imageUrl: '', support: 'full' },
           { slot: 'hero_base', itemId: '7756', itemName: 'Feast of Abscession', imageUrl: '', support: 'full' }
         ]
       })
@@ -136,16 +185,31 @@ describe.skipIf(!fs.existsSync(STOCK))('Pudge fixes', () => {
       const hook = installed.read('models/heroes/pudge/righthook.vmdl_c')!
       const hookBones = modelBoneNames(hook)
       expect(hookBones.has('weapon_rt_1')).toBe(true)
-      expect([...hookBones].some((n) => /^hh_/i.test(n))).toBe(false)
-      expect(modelAttachmentBones(hook).get('attach_harpoon_base')).toEqual(['weapon_rt_1'])
+      expect(hookBones.has('hh_base')).toBe(true)
+      expect([...hookBones].some((n) => /^hh_prong|^hh_base_bot/i.test(n))).toBe(false)
+      expect(modelAttachmentBones(hook).get('attach_harpoon_base')).toEqual(['hh_base'])
 
       const snapPath = 'particles/models/items/pudge/harpoon_hook/mesh/harpoon_hook_new.vsnap_c'
       expect(installed.has(snapPath)).toBe(true)
       const snapRoot = readKv3(resourceBlock(installed.read(snapPath)!, 'DATA').data).root
       const names = snapRoot.kind === 'object' ? snapRoot.members.get('string_list') : undefined
       const snapBones = names?.kind === 'array' ? names.items.map((x) => x.kind === 'string' ? x.value : '') : []
-      expect(snapBones.some((n) => /^hh_/i.test(n))).toBe(false)
-      expect(snapBones.some((n) => n === 'weapon_rt_1')).toBe(true)
+      expect(snapBones).toContain('hh_base')
+      expect(snapBones.some((n) => /^hh_prong|^hh_base_bot/i.test(n))).toBe(false)
+
+      // With the full Golden Ripper + arcana loadout the hero body must play the harpoon variants
+      // of the stock sequences: their hh_base bone puts the hook into the arm socket. Plain arcana
+      // clips (arc_mid_pudge_idle, arc_high_pudge_loadout_ti7) move hh_base away to the belt.
+      const stockPlain = read('models/heroes/pudge/pudge.vmdl_c')
+      const body = installed.read('models/heroes/pudge/pudge.vmdl_c')!
+      const stockSeq = sequenceFacts(stockPlain)
+      const bodySeq = sequenceFacts(body)
+      for (const stockName of ['pudge_idle_anim', 'pudge_loadout', 'pudge_run_haste_anim']) {
+        const at = stockSeq.names.indexOf(stockName)
+        expect(at).toBeGreaterThanOrEqual(0)
+        const mapped = bodySeq.names[at]
+        expect(mapped, `${stockName} -> ${mapped}`).toMatch(/(^|_)hh(_|$)/i)
+      }
     } finally {
       installed?.close()
       db?.close()

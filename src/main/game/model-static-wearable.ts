@@ -519,18 +519,23 @@ function renameBoneInModel(model: Buffer, from: string, to: string): Buffer {
   return out
 }
 
+function isPudgeHookWearable(model: Buffer): boolean {
+  const ownBones = modelBoneNames(model)
+  return ownBones.has('hh_base') && ownBones.has('hh_pronga_01')
+}
+
 /**
- * Pudge's Golden Ripper's Reel (harpoon_hook) gives its hand hook the same bone name (hh_base)
- * that the arcana hero body animates for its back hook/chains. Combined under the default hook
- * path, the hook mesh would follow the arcana back-hook motion and hang far below the hand.
- * Bake the item's own idle local pose onto that hook subtree and rename its base bone so the
- * static bake binds the hook to the arm's weapon bone, which carries the same right-hand motion
- * as the item's own clips.
+ * Pudge's Golden Ripper's Reel (harpoon_hook) and its bracer carry `hh_base`, the hook socket
+ * bone of the Feast of Abscession arcana. On the arcana body that bone is animated by the
+ * harpoon-combo clips (hh_idle, hh_loadout, ...) and places the hook in the hand hole, so the
+ * static bake must keep the hook vertices on it instead of moving them to the arm bone. Without
+ * the arcana body (the plain Pudge model has no `hh_base`), rename the socket so the bake maps
+ * the hook to `weapon_rt_1`, which carries the plain right-hand motion.
  */
 function rebindPudgeHookForHost(model: Buffer, hostBones: ReadonlySet<string>): Buffer {
-  if (!hostBones.has('hh_base') || !hostBones.has('weapon_rt_1')) return model
-  const ownBones = modelBoneNames(model)
-  if (!ownBones.has('hh_base') || !ownBones.has('hh_pronga_01')) return model
+  if (!isPudgeHookWearable(model)) return model
+  if (hostBones.has('hh_base')) return model
+  if (!hostBones.has('weapon_rt_1')) return model
   return renameBoneInModel(model, 'hh_base', 'pudge_hook_base')
 }
 
@@ -539,22 +544,18 @@ function staticWearableSingleMesh(model: Buffer, host: Buffer | null, preserveRe
   const hostBones = modelBoneNames(host)
   if (hostBones.size === 0) return model
   let source = model
-  let keepRestPose = preserveRestPose
   if (!preserveRestPose) {
     try {
-      const rebound = rebindPudgeHookForHost(model, hostBones)
-      if (rebound !== model) {
-        source = rebound
-        keepRestPose = true
-      }
+      source = rebindPudgeHookForHost(model, hostBones)
     } catch {
       source = model
     }
   }
   // Bake the item's idle first frame into its unique bone rest transforms. The Pudge hook keeps
-  // its authored rest pose: its standalone idle clip points the hook away from the arm socket.
+  // its authored rest pose: the item's standalone idle clip points the hook away from the socket;
+  // the hero's own (harpoon) clips drive the socket bone that the mesh is bound to.
   let baked: Buffer = source
-  if (!keepRestPose) {
+  if (!preserveRestPose && !isPudgeHookWearable(model)) {
     try {
       baked = bakeIdlePose(source, hostBones)
     } catch {

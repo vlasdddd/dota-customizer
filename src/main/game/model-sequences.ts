@@ -231,9 +231,11 @@ function pickByActivity(
   if (candidates.length === 1) return names.indexOf(candidates[0].name);
   const plainActSet = new Set((info?.acts ?? []).filter((a) => a.startsWith('ACT_')).map((a) => a.toLowerCase()));
   const plainMods = new Set((info?.acts ?? []).filter((a) => !a.startsWith('ACT_')).map((a) => a.toLowerCase()));
+  const harpoonEquipped = active.has('harpoon');
   const scored = candidates.map((cand) => {
     const rawActs = cand.acts.map((a) => a.toLowerCase());
     const hadActive = rawActs.filter((a) => active.has(a)).length;
+    const hadHarpoon = harpoonEquipped && rawActs.includes('harpoon');
     const eff = cand.acts.filter((a) => !active.has(a.toLowerCase()));
     const effActs = eff.filter((a) => a.startsWith('ACT_')).map((a) => a.toLowerCase());
     const effMods = eff.filter((a) => !a.startsWith('ACT_')).map((a) => a.toLowerCase());
@@ -244,7 +246,7 @@ function pickByActivity(
     const missingMod = [...plainMods].filter((a) => !effModSet.has(a)).length;
     const extraMod = effMods.filter((a) => !plainMods.has(a)).length;
     const fit = missingAct * 5 + extraAct * 4 + missingMod * 4 + extraMod * 2.5;
-    return { cand, hadActive, fit, sim: nameSimilarity(plainName, cand.name) };
+    return { cand, hadActive, hadHarpoon, fit, sim: nameSimilarity(plainName, cand.name) };
   });
   // An exact-name stock sequence normally stays, unless the item has an active-modifier variant
   // that fits the plain activity at least as well (fiery_soul loadout over the plain loadout,
@@ -255,7 +257,15 @@ function pickByActivity(
   let best = Infinity;
   let pick: SeqInfo | undefined;
   for (const x of scored) {
-    let score = x.fit - x.sim * 1.5 - Math.min(x.hadActive, 2) * 1;
+    // A sequence that uses the equipped item modifiers (harpoon for Golden Ripper, the ti7 arm
+    // style, ...) is the clip authored for this loadout: it puts item sockets like Pudge's
+    // hh_base into the hand. Prefer it over a plain sibling even when the sibling's name looks
+    // more like the stock sequence (arc_mid_pudge_idle vs hh_idle, arc_high_pudge_loadout_ti7 vs
+    // hh_loadout_ti7), as long as the effective activity set fits. Golden Ripper's harpoon clips
+    // get an extra edge over other modified variants: only they pose the hook socket hh_base in
+    // the hand (pudge_ti7_immortal_run_haste leaves it at the belt, pudge_hh_ti7_immortal_run_haste
+    // keeps it in the hand).
+    let score = x.fit - x.sim * 1.5 - x.hadActive * 3 - (x.hadHarpoon ? 3 : 0);
     if (x.cand.name.startsWith('@')) score += 10;
     if (x === exact && !activeJustAsGood) score -= 20;
     if (score < best - 1e-9) {
