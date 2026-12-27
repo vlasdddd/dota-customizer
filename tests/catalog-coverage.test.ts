@@ -10,7 +10,9 @@ import type { CatalogData } from '../src/main/catalog/types'
 import { readKv3, numberOf } from '../src/main/game/kv3'
 import { references, resourceBlock } from '../src/main/game/resource'
 import { planPack } from '../src/main/pack/planner'
-import { buildTerrainVpk } from '../src/main/pack/installer'
+import { buildTerrainVpk, PackInstaller } from '../src/main/pack/installer'
+import { Db } from '../src/main/db'
+import { modelParticleEntries } from '../src/main/game/model-particles'
 import { mergedModel } from '../src/main/game/model-merge'
 import { modelBoneNameMap, remapSnapshotBones } from '../src/main/game/model-snapshot-bones'
 import type { PackConfig } from '../src/shared/types'
@@ -235,6 +237,52 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     expect(plainPlan.errors).toEqual([])
     expect(plainPlan.files.find((f) => f.target === 'models/heroes/invoker/invoker_hair.vmdl_c')?.injectParticles).toBeUndefined()
   })
+
+  it('Unusual Northern Blight Style — Frostbloom ставит эффект на голову, а не на тело героя', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-frostbloom-'))
+    let db: Db | null = null
+    let installed: VpkArchive | null = null
+    try {
+      const dataDir = path.join(root, 'data')
+      const installDir = path.join(root, 'dota')
+      const gameDir = path.join(installDir, 'game', 'dota')
+      const modFolder = path.join(installDir, 'game', 'dota_russian')
+      fs.mkdirSync(path.join(gameDir, 'cfg'), { recursive: true })
+      fs.mkdirSync(modFolder, { recursive: true })
+      fs.writeFileSync(path.join(gameDir, 'cfg', 'boot.vcfg'), '"boot"\n{\n\t"UILanguage"\t\t"russian"\n\t"AudioLanguage"\t\t"english"\n}\n')
+      fs.writeFileSync(path.join(gameDir, 'pak01_dir.vpk'), 'x')
+      fs.writeFileSync(path.join(gameDir, 'pak01_000.vpk'), 'x')
+      const info = {
+        found: true, installDir, gameDir, version: 'test', versionDate: 'today', build: '1',
+        indexHash: archive.indexHash, indexEntries: archive.size, audioLanguage: 'english', uiLanguage: 'russian',
+        modFolder: 'dota_russian', modFolderPath: modFolder, modFolderReason: 'test', dotaRunning: false, modFolderFiles: [] as string[]
+      }
+      const catalog = {
+        data, archive, detect: { info, installDir, steam: null }, lastUpdateReport: null,
+        refreshDetection: () => { info.modFolderFiles = []; return { info, installDir, steam: null } },
+        requireData: () => ({ data, archive }), getBootstrap: () => ({}), initialize: async () => {}, closeArchive: () => {}
+      }
+      db = new Db(path.join(dataDir, 'test.db'))
+      const installer = new PackInstaller({ dataDir, db, catalog: catalog as any, emit: () => {}, isDotaRunning: () => false })
+      const item = data.items[UNUSUAL_NORTHERN_BLIGHT_ID]
+      db.saveConfig({
+        category: 'heroes', targetId: 'invoker', title: 'Invoker', subtitle: '', imageUrl: '',
+        selections: [{ slot: 'head', itemId: item.id, itemName: item.name, imageUrl: '', support: 'full' }]
+      })
+      const report = await installer.install()
+      expect(report.ok, report.error ?? '').toBe(true)
+      installed = new VpkArchive(path.join(modFolder, 'pak30_dir.vpk'))
+      const head = installed.read('models/heroes/invoker/invoker_hair.vmdl_c')
+      expect(head).not.toBeNull()
+      expect(modelParticleEntries(head).map((p) => p.path)).toContain(FROSTBLOOM_PARTICLE)
+      // Тело Invoker не переопределяется: иначе эффект самоцвета растянулся бы на всего героя.
+      expect(installed.has('models/heroes/invoker/invoker.vmdl_c')).toBe(false)
+    } finally {
+      installed?.close()
+      db?.close()
+      try { fs.rmSync(root, { recursive: true, force: true }) } catch { /* Windows may hold files briefly */ }
+    }
+  }, 30000)
 
   it('Lina: аркана Fiery Soul кладёт skin 1 на тело героя, а не только на причёску', () => {
     const plan = planPack([heroConfig('lina', 'Lina', 'head', '4794', 'Fiery Soul of the Slayer')], data, archive)

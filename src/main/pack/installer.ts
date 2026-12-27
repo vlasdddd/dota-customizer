@@ -948,6 +948,9 @@ export class PackInstaller {
          */
         const chooseHost = (facts: ParticleFacts, itemSource: string, heroSource: string): 'item' | 'hero' => {
           if (!facts.snapshot) return 'item'
+          // C_OP_SnapshotSkinToBones без привязки к костям — эффект на самой вещи (самоцветы
+          // вроде Frostbloom, ambient-эффекты предметов), а не на теле героя.
+          if (facts.snapshotBones.size === 0 && facts.attachments.size === 0 && !facts.selfWithWearables) return 'item'
           const itemBones = bonesOf(itemSource)
           const heroBones = bonesOf(heroSource)
           let itemCover = 0
