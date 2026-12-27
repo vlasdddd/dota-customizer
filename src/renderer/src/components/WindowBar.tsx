@@ -1,6 +1,6 @@
 import { Minus, Square, X } from 'lucide-react'
 import type { JSX } from 'react'
-import { BrandGlyph } from './Decor'
+import { SakuraMark } from './Decor'
 
 export function BrandMark({ size = 26 }: { size?: number }): JSX.Element {
   return (
@@ -10,7 +10,7 @@ export function BrandMark({ size = 26 }: { size?: number }): JSX.Element {
     >
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_30%_18%,rgba(255,255,255,0.22),transparent_58%)]" />
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-white/[0.08] to-transparent" />
-      <BrandGlyph className="relative h-[72%] w-[72%] drop-shadow-[0_0_6px_rgba(255,255,255,0.45)]" />
+      <SakuraMark className="relative h-[78%] w-[78%] drop-shadow-[0_0_6px_rgba(255,255,255,0.45)]" />
     </div>
   )
 }

@@ -8,7 +8,7 @@ import { cn, compareByRarity, errorText, plural, rarityRank } from '../lib/forma
 import { ApplyModal } from '../components/ApplyModal'
 import { ItemCard } from '../components/ItemCard'
 import { Callout, EmptyState, GameImage, Pill, SkeletonCard, SupportBadge } from '../components/ui'
-import { StarBurst, StarCluster } from '../components/Decor'
+import { SakuraBlossom, StarCluster } from '../components/Decor'
 
 const PAGE_SIZE = 24
 /** По умолчанию — по редкости: Immortal всегда первые. */
@@ -181,7 +181,7 @@ export function CategoryEditor({
             <div className="relative flex flex-wrap items-center gap-5">
               <div className="relative flex h-[78px] w-[78px] shrink-0 items-center justify-center rounded-[24px] border shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_16px_32px_-20px_rgba(0,0,0,0.9)]" style={{ color: meta.accent, background: `linear-gradient(145deg, ${meta.accent}2b, ${meta.accent}0d)`, borderColor: `${meta.accent}46` }}>
                 <CategoryIcon name={meta.icon} className="h-9 w-9" />
-                <StarBurst className="absolute -right-2.5 -top-2.5 h-6 w-6 text-white/85 drop-shadow-[0_0_10px_rgba(255,255,255,0.5)]" />
+                <SakuraBlossom className="absolute -right-2.5 -top-2.5 h-6 w-6 text-white/90 drop-shadow-[0_0_10px_rgba(255,255,255,0.5)]" />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="eyebrow flex items-center gap-2">Категория косметики <span className="h-px w-6 bg-white/25" /></div>
@@ -210,7 +210,7 @@ export function CategoryEditor({
               {selectedItem && (
                 <div className="relative flex max-w-[280px] items-center gap-3 rounded-2xl border border-white/[0.16] bg-gradient-to-r from-white/[0.1] to-white/[0.03] px-3.5 py-3 shadow-[0_12px_28px_-20px_rgba(255,255,255,0.35)]">
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white">
-                    <StarBurst className="h-4 w-4" />
+                    <SakuraBlossom className="h-4 w-4" />
                   </span>
                   <div className="min-w-0">
                     <div className="text-[10.5px] font-extrabold uppercase tracking-[0.13em] text-white/55">Выбрано</div>

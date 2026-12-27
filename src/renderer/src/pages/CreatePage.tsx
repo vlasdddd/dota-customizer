@@ -7,8 +7,7 @@ import { ATTR_COLORS, ATTR_LABELS, COMPLEXITY_LABELS, ROLE_LABELS } from '@share
 import { CategoryIcon } from '../lib/icons'
 import { cn, countLabel, plural } from '../lib/format'
 import { EmptyState, FavoriteButton, GameImage } from '../components/ui'
-import { StarBurst, StarCluster } from '../components/Decor'
-import animeGirl from '../assets/anime-girl.webp'
+import { SakuraBlossom, SakuraHeroArt, SakuraSprig, StarBurst, StarCluster } from '../components/Decor'
 
 function CategoryArtwork({ urls, isHeroes }: { urls: string[]; isHeroes: boolean }): JSX.Element {
   const cards = urls.slice(0, 3)
@@ -17,7 +16,8 @@ function CategoryArtwork({ urls, isHeroes }: { urls: string[]; isHeroes: boolean
       <div className="absolute -right-10 -top-16 h-56 w-56 rounded-full bg-white/[0.08] blur-3xl transition-opacity duration-500 group-hover:opacity-100" />
       <div className="absolute right-0 top-1/2 h-40 w-40 -translate-y-1/2 rounded-full border border-white/[0.06]" />
       <div className="absolute right-7 top-1/2 h-56 w-56 -translate-y-1/2 rounded-full border border-dashed border-white/[0.08] transition-transform duration-700 group-hover:scale-105" />
-      <StarCluster className="absolute -right-5 -top-4 h-32 w-32 text-white/40 transition-transform duration-700 group-hover:rotate-6 group-hover:scale-105" />
+      <StarCluster className="absolute -right-4 -top-5 h-32 w-32 text-white/40 transition-transform duration-700 group-hover:rotate-6 group-hover:scale-105" />
+      <SakuraSprig className="absolute -right-3 -top-3 h-28 w-28 text-white/55 drop-shadow-[0_0_10px_rgba(255,255,255,0.18)] transition-transform duration-700 group-hover:rotate-6 group-hover:scale-105" />
       {cards.length > 0 && cards.map((url, i) => {
         const rotate = i === 0 ? -8 : i === 1 ? 2 : 9
         const right = 8 + i * 41
@@ -34,7 +34,7 @@ function CategoryArtwork({ urls, isHeroes }: { urls: string[]; isHeroes: boolean
               alt=""
               className="absolute inset-0 !bg-transparent"
               imgClassName={isHeroes ? 'object-cover object-top' : 'object-contain p-1.5 drop-shadow-[0_6px_8px_rgba(0,0,0,0.55)]'}
-              fallback={<div className="flex h-full w-full items-center justify-center text-white/25"><StarBurst className="h-8 w-8" /></div>}
+              fallback={<div className="flex h-full w-full items-center justify-center text-white/25"><SakuraBlossom className="h-8 w-8" /></div>}
             />
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-black/70 to-transparent" />
           </div>
@@ -42,7 +42,7 @@ function CategoryArtwork({ urls, isHeroes }: { urls: string[]; isHeroes: boolean
       })}
       {cards.length === 0 && (
         <div className="absolute right-12 top-1/2 flex h-28 w-28 -translate-y-1/2 items-center justify-center rounded-[26px] border border-white/10 bg-white/[0.04] text-white/25">
-          <StarBurst className="h-14 w-14" />
+          <SakuraBlossom className="h-14 w-14" />
         </div>
       )}
     </div>
@@ -71,7 +71,7 @@ export function CreateCategories({
   return (
     <div className="scroll-thin h-full overflow-y-auto overscroll-contain">
       <div className="animate-fade-up mx-auto w-full max-w-[1480px] px-7 pb-14 pt-6 xl:px-9">
-        {/* Hero-баннер в духе монохромного аниме-браузера */}
+        {/* Hero-баннер в духе монохромной ночной сакуры */}
         <section className="relative mb-7 overflow-hidden rounded-[28px] border border-white/[0.09] bg-[linear-gradient(115deg,#111115_0%,#0a0a0d_46%,#070709_100%)] shadow-[0_36px_84px_-46px_rgba(0,0,0,0.98),inset_0_1px_0_rgba(255,255,255,0.07)]">
           <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/40 to-transparent" />
           <div className="pointer-events-none absolute -left-24 top-1/2 h-80 w-80 -translate-y-1/2 rounded-full bg-white/[0.06] blur-3xl" />
@@ -80,16 +80,16 @@ export function CreateCategories({
           <div className="pointer-events-none absolute inset-y-0 right-0 w-1/2 opacity-[0.18] [background-image:linear-gradient(rgba(255,255,255,0.12)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.12)_1px,transparent_1px)] [background-size:42px_42px] [mask-image:linear-gradient(90deg,transparent,black)]" />
 
           <div className="relative flex min-h-[272px] flex-col md:flex-row md:items-stretch">
-            <div className="relative h-[236px] w-full shrink-0 overflow-hidden md:h-auto md:w-[300px] lg:w-[340px]">
-              <img src={animeGirl} alt="" draggable={false} className="anime-art absolute inset-0 h-full w-full object-cover object-[50%_14%]" />
-              <div className="pointer-events-none absolute inset-y-0 left-0 w-14 bg-gradient-to-r from-[#0b0b0e]/75 to-transparent" />
-              <div className="pointer-events-none absolute inset-y-0 right-0 hidden w-28 bg-gradient-to-r from-transparent to-[#0a0a0d] md:block" />
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#0a0a0d] via-[#0a0a0d]/60 to-transparent md:hidden" />
+            <div className="relative h-[248px] w-full shrink-0 overflow-hidden md:h-auto md:w-[330px] lg:w-[380px]">
+              <SakuraHeroArt className="sakura-art absolute inset-0 h-full w-full" />
+              <div className="pointer-events-none absolute inset-y-0 left-0 w-12 bg-gradient-to-r from-[#0b0b0e]/55 to-transparent" />
+              <div className="pointer-events-none absolute inset-y-0 right-0 hidden w-24 bg-gradient-to-r from-transparent to-[#0a0a0d] md:block" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#0a0a0d] via-[#0a0a0d]/55 to-transparent md:hidden" />
             </div>
 
-            <div className="relative z-10 flex flex-1 flex-col justify-center px-6 py-6 md:-ml-8 md:pl-0 lg:px-9">
+            <div className="relative z-10 flex flex-1 flex-col justify-center px-6 py-6 md:-ml-6 md:pl-0 lg:px-9">
               <div className="eyebrow flex items-center gap-2">
-                <StarBurst className="h-3.5 w-3.5 text-white" /> Создать пак
+                <SakuraBlossom className="h-4 w-4 text-white" /> Создать пак
               </div>
               <div className="mt-2.5 select-none">
                 <span className="wordmark block text-[36px] leading-[0.95] lg:text-[44px]">Dota</span>
@@ -104,7 +104,7 @@ export function CreateCategories({
                   <span><span className="font-bold text-white">{heroes.length}</span> героев</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.09] bg-white/[0.04] px-3 py-2">
-                  <StarBurst className="h-3.5 w-3.5 text-white/70" />
+                  <SakuraBlossom className="h-3.5 w-3.5 text-white/75" />
                   <span><span className="font-bold text-white">{totalItems.toLocaleString('ru-RU')}</span> предметов</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.025] px-3 py-2">
@@ -179,7 +179,7 @@ export function CreateCategories({
         <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl border border-white/[0.06] bg-white/[0.025] px-4 py-3 text-[11.5px] text-slate-500">
           <span className="inline-flex items-center gap-1.5"><ShieldCheck className="h-3.5 w-3.5 text-mint-400/85" /> Только клиентская косметика</span>
           <span className="inline-flex items-center gap-1.5"><ShieldCheck className="h-3.5 w-3.5 text-mint-400/85" /> Steam и файлы игры не изменяются</span>
-          <span className="ml-auto inline-flex items-center gap-1.5 text-white/40"><StarBurst className="h-3.5 w-3.5" /> Starfall</span>
+          <span className="ml-auto inline-flex items-center gap-1.5 text-white/45"><SakuraBlossom className="h-4 w-4 text-white/70" /> Ночная сакура</span>
         </div>
       </div>
     </div>

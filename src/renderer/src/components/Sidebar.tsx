@@ -2,8 +2,7 @@ import type { JSX } from 'react'
 import { CircleAlert, LibraryBig, PackageCheck, PackagePlus, Settings, Star, type LucideIcon } from 'lucide-react'
 import type { GameInfo, InstalledInfo } from '@shared/types'
 import { cn } from '../lib/format'
-import { StarBurst, StarCluster } from './Decor'
-import animeGirl from '../assets/anime-girl.webp'
+import { SakuraBlossom, SakuraSidebarArt, StarCluster } from './Decor'
 
 export type NavSection = 'create' | 'pack' | 'favorites' | 'settings'
 
@@ -78,15 +77,15 @@ export function Sidebar({
         })}
       </nav>
 
-      <div className="relative mx-1 mt-4 min-h-[96px] flex-1 overflow-hidden rounded-[18px] border border-white/[0.07] bg-[#09090b]">
-        <img src={animeGirl} alt="" draggable={false} className="anime-art absolute inset-0 h-full w-full object-cover object-[50%_16%] opacity-90" />
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#070709] via-[#070709]/10 to-[#070709]/35" />
+      <div className="relative mx-1 mt-4 min-h-[120px] flex-1 overflow-hidden rounded-[18px] border border-white/[0.07] bg-[radial-gradient(circle_at_72%_22%,rgba(255,255,255,0.08),transparent_55%),linear-gradient(180deg,#0d0d11_0%,#070709_100%)]">
+        <SakuraSidebarArt className="sakura-art absolute inset-0 h-full w-full" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#070709] via-[#070709]/25 to-transparent" />
         <div className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-[#070709]/70 to-transparent" />
         <div className="absolute inset-x-0 bottom-0 p-3">
-          <div className="flex items-center gap-1.5 text-[9.5px] font-extrabold uppercase tracking-[0.22em] text-white/80">
-            <StarBurst className="h-3 w-3 text-white" /> Starfall
+          <div className="flex items-center gap-1.5 text-[9.5px] font-extrabold uppercase tracking-[0.22em] text-white/85">
+            <SakuraBlossom className="h-3.5 w-3.5 text-white" /> Sakura Night
           </div>
-          <div className="mt-0.5 text-[10px] font-medium text-white/40">Ночная коллекция</div>
+          <div className="mt-0.5 text-[10px] font-medium text-white/45">Ночная коллекция</div>
         </div>
       </div>
 

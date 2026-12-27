@@ -107,6 +107,18 @@
   85% { opacity: 0.5; }
   100% { transform: translateY(1200%); opacity: 0; }
 }
+@keyframes petal-fall {
+  0% { transform: translate3d(0, -12vh, 0) rotate(0deg); opacity: 0; }
+  8% { opacity: var(--petal-opacity, 0.5); }
+  35% { transform: translate3d(calc(var(--petal-drift, 12vw) * 0.38), 34vh, 0) rotate(150deg); }
+  65% { transform: translate3d(calc(var(--petal-drift, 12vw) * 0.72), 66vh, 0) rotate(320deg); }
+  92% { opacity: var(--petal-opacity, 0.5); }
+  100% { transform: translate3d(var(--petal-drift, 12vw), 114vh, 0) rotate(540deg); opacity: 0; }
+}
+@keyframes petal-flutter {
+  0% { transform: rotate(-24deg) scaleX(0.92); }
+  100% { transform: rotate(28deg) scaleX(-0.66); }
+}
 
 @layer base {
   * {
@@ -243,10 +255,36 @@
       linear-gradient(180deg, rgba(0, 0, 0, 0.25), transparent 22%, transparent 78%, rgba(0, 0, 0, 0.3));
   }
 
-  /* Иллюстрация в монохромной стилистике */
-  .anime-art {
-    filter: grayscale(1) contrast(1.04) brightness(0.98);
-    animation: art-breathe 12s ease-in-out infinite;
+  /* Летящие лепестки сакуры */
+  .sakura-petals {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .sakura-petal {
+    position: absolute;
+    top: -12%;
+    display: block;
+    animation-name: petal-fall;
+    animation-timing-function: linear;
+    animation-iteration-count: infinite;
+    will-change: transform, opacity;
+    filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.22));
+  }
+  .sakura-petal-inner {
+    display: block;
+    width: 100%;
+    height: 100%;
+    animation: petal-flutter 3.6s ease-in-out infinite alternate;
+    transform-origin: 50% 50%;
+    will-change: transform;
+  }
+
+  /* Ветви сакуры в интерфейсе */
+  .sakura-art {
+    animation: art-breathe 14s ease-in-out infinite;
+    transform-origin: 50% 72%;
     will-change: transform;
   }
 
@@ -500,5 +538,6 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-  .starfield-star, .shooting-star, .starfield-nebula, .anime-art { display: none !important; }
+  .starfield-star, .shooting-star, .starfield-nebula, .sakura-petal { display: none !important; }
+  .sakura-art { animation: none !important; }
 }
