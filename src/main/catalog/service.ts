@@ -9,7 +9,7 @@ import {
   type DetectResult
 } from '../game/detect'
 import { VpkArchive } from '../game/vpk'
-import { CATEGORY_BY_ID, CATEGORY_DEFS } from '../../shared/categories'
+import { CATEGORY_BY_ID, CATEGORY_DEFS, itemImageUrl } from '../../shared/categories'
 import {
   DISCLAIMER,
   type AppEvent,
@@ -235,11 +235,39 @@ export class CatalogService {
     return this.data.heroOrder.map((id) => heroSummaryFrom(this.data!.heroes[id])).filter(Boolean)
   }
 
+  /** Обложки для карточки категории: до трёх самых статусных предметов с иконками. */
+  private categoryPreviews(categoryId: CategoryId): string[] {
+    if (!this.data || categoryId === 'heroes') return []
+    const ids = this.data.categories[categoryId]?.itemIds ?? []
+    const weight: Record<string, number> = {
+      immortal: 10, arcana: 9, ancient: 8, legendary: 7, mythical: 6, rare: 5,
+      unusual: 5, seasonal: 4, uncommon: 3, common: 2, standard: 2, base: 1, valentine: 4
+    }
+    const withImage = ids
+      .map((id) => this.data!.items[id])
+      .filter((item): item is CatalogItem => Boolean(item?.imageInventory))
+    const ordered = [...withImage].sort((a, b) =>
+      (weight[b.rarity] ?? 0) - (weight[a.rarity] ?? 0) || a.name.localeCompare(b.name, 'ru'))
+    const picked = ordered.slice(0, 3)
+    if (picked.length < 3) {
+      for (const item of withImage) {
+        if (picked.length >= 3) break
+        if (!picked.includes(item)) picked.push(item)
+      }
+    }
+    return picked.map((item) => itemImageUrl(item.id))
+  }
+
+  private categoryMeta(categoryId: CategoryId): CategoryMeta {
+    const base = this.data!.categories[categoryId].meta
+    return { ...base, previewUrls: this.categoryPreviews(categoryId) }
+  }
+
   categories(): CategoryMeta[] {
     if (!this.data) {
-      return CATEGORY_DEFS.map((d) => ({ ...d, count: 0 }))
+      return CATEGORY_DEFS.map((d) => ({ ...d, count: 0, previewUrls: [] }))
     }
-    return (Object.keys(CATEGORY_BY_ID) as CategoryId[]).map((id) => this.data!.categories[id].meta)
+    return (Object.keys(CATEGORY_BY_ID) as CategoryId[]).map((id) => this.categoryMeta(id))
   }
 
   getBootstrap(updateReport: UpdateReport | null = this.lastUpdateReport): Bootstrap {
@@ -352,7 +380,7 @@ export class CatalogService {
         ...this.categoryContext(item, categoryId)
       }))
     }
-    return { meta: { ...cat.meta, count: items.length }, items }
+    return { meta: { ...this.categoryMeta(categoryId), count: items.length }, items }
   }
 
   findCategoryForItem(itemId: string): CategoryId | null {

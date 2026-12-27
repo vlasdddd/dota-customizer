@@ -92,6 +92,8 @@ export interface CategoryMeta {
   installable: boolean
   supportNote: string
   accent: string
+  /** До трёх обложек предметов категории для карточки раздела. */
+  previewUrls?: string[]
 }
 
 export interface CategoryDetail {

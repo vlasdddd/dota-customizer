@@ -3,6 +3,7 @@ import type { AppSettings, Bootstrap, CategoryId, CleanupReport, FavoritesPayloa
 import { WindowBar } from './components/WindowBar'
 import { Sidebar, type NavSection } from './components/Sidebar'
 import { LoadingScreen } from './components/LoadingScreen'
+import { SakuraScene } from './components/Decor'
 import { ToastStack, type ToastItem } from './components/ui'
 import { CreateCategories, HeroCatalog } from './pages/CreatePage'
 import { HeroEditor } from './pages/HeroEditor'
@@ -264,8 +265,9 @@ export default function App(): JSX.Element {
   if (loading || fatal) {
     return (
       <div className="app-backdrop flex h-screen w-screen flex-col overflow-hidden">
+        <SakuraScene compact />
         <WindowBar />
-        <div className="min-h-0 flex-1">
+        <div className="relative z-10 min-h-0 flex-1">
           <LoadingScreen message={sync.message} percent={sync.percent} error={fatal} onRetry={() => setRetryNonce((n) => n + 1)} />
         </div>
       </div>
@@ -389,10 +391,17 @@ export default function App(): JSX.Element {
     )
   }
 
+  const routeKey = route.page === 'hero'
+    ? `hero-${route.heroId}-${route.nonce}`
+    : route.page === 'category'
+      ? `cat-${route.categoryId}-${route.nonce}`
+      : route.page
+
   return (
     <div className="app-backdrop flex h-screen w-screen flex-col overflow-hidden">
+      <SakuraScene />
       <WindowBar />
-      <div className="flex min-h-0 flex-1">
+      <div className="relative z-10 flex min-h-0 flex-1">
         <Sidebar
           active={activeSection}
           onNavigate={navigateSection}
@@ -402,8 +411,8 @@ export default function App(): JSX.Element {
           favoritesCount={boot.favorites.heroIds.length + boot.favorites.itemIds.length}
         />
         <main className="relative min-w-0 flex-1 overflow-hidden">
-          <div className="pointer-events-none absolute inset-0 opacity-[0.5] noise-overlay" />
-          <div className="relative h-full">{content}</div>
+          <div className="pointer-events-none absolute inset-0 opacity-[0.55] noise-overlay" />
+          <div key={routeKey} className="relative z-[1] h-full animate-fade-in">{content}</div>
         </main>
       </div>
       <ToastStack toasts={toasts} onDismiss={dismissToast} />

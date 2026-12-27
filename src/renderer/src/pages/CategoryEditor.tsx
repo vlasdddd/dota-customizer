@@ -7,7 +7,8 @@ import { CategoryIcon } from '../lib/icons'
 import { cn, compareByRarity, errorText, plural, rarityRank } from '../lib/format'
 import { ApplyModal } from '../components/ApplyModal'
 import { ItemCard } from '../components/ItemCard'
-import { Callout, EmptyState, Pill, SkeletonCard, SupportBadge } from '../components/ui'
+import { Callout, EmptyState, GameImage, Pill, SkeletonCard, SupportBadge } from '../components/ui'
+import { SakuraBlossom, SakuraSprig } from '../components/Decor'
 
 const PAGE_SIZE = 24
 /** По умолчанию — по редкости: Immortal всегда первые. */
@@ -172,16 +173,19 @@ export function CategoryEditor({
             </div>
           </div>
 
-          <div className="relative overflow-hidden rounded-[24px] border border-white/[0.075] bg-ink-875 p-6">
-            <div className="pointer-events-none absolute -right-20 -top-24 h-72 w-72 rounded-full opacity-25 blur-3xl" style={{ background: meta.accent }} />
-            <div className="pointer-events-none absolute inset-0 opacity-[0.16] [background-image:linear-gradient(rgba(255,255,255,0.12)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.12)_1px,transparent_1px)] [background-size:38px_38px] [mask-image:linear-gradient(90deg,transparent_20%,black)]" />
+          <div className="glass-strong relative overflow-hidden rounded-[26px] border border-sakura-200/[0.14] p-6 shadow-[0_28px_60px_-38px_rgba(0,0,0,0.95)]">
+            <div className="pointer-events-none absolute -right-20 -top-24 h-72 w-72 rounded-full opacity-30 blur-3xl" style={{ background: meta.accent }} />
+            <div className="pointer-events-none absolute -bottom-24 left-1/3 h-52 w-52 rounded-full bg-sakura-500/15 blur-3xl" />
+            <div className="pointer-events-none absolute inset-0 opacity-[0.13] [background-image:linear-gradient(rgba(255,255,255,0.14)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.14)_1px,transparent_1px)] [background-size:38px_38px] [mask-image:linear-gradient(90deg,transparent_10%,black)]" />
+            <SakuraSprig className="pointer-events-none absolute -right-3 -top-4 h-36 w-36 text-sakura-200/45" />
             <div className="relative flex flex-wrap items-center gap-5">
-              <div className="flex h-[76px] w-[76px] shrink-0 items-center justify-center rounded-[22px] border" style={{ color: meta.accent, background: `${meta.accent}17`, borderColor: `${meta.accent}38` }}>
+              <div className="relative flex h-[78px] w-[78px] shrink-0 items-center justify-center rounded-[24px] border shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_16px_32px_-20px_rgba(0,0,0,0.9)]" style={{ color: meta.accent, background: `linear-gradient(145deg, ${meta.accent}2b, ${meta.accent}0d)`, borderColor: `${meta.accent}46` }}>
                 <CategoryIcon name={meta.icon} className="h-9 w-9" />
+                <SakuraBlossom className="absolute -right-2.5 -top-2.5 h-6 w-6 text-sakura-200/85 drop-shadow-[0_0_10px_rgba(255,134,180,0.55)]" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="eyebrow">Категория косметики</div>
-                <h1 className="mt-1 text-[30px] font-black leading-tight tracking-[-0.035em] text-white">{meta.title}</h1>
+                <div className="eyebrow flex items-center gap-2">Категория косметики <span className="h-px w-6 bg-sakura-300/40" /></div>
+                <h1 className="text-gradient-sakura mt-1 text-[31px] font-black leading-tight tracking-[-0.04em]">{meta.title}</h1>
                 <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-slate-400">{meta.description}</p>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <Pill>{detail.items.length.toLocaleString('ru-RU')} {plural(detail.items.length, ['предмет', 'предмета', 'предметов'])}</Pill>
@@ -189,10 +193,27 @@ export function CategoryEditor({
                   {meta.installable && <span className="text-[11.5px] text-slate-500">{meta.supportNote}</span>}
                 </div>
               </div>
+              {(meta.previewUrls?.length || 0) > 0 && (
+                <div className="pointer-events-none relative hidden h-[120px] w-[210px] shrink-0 lg:block">
+                  {meta.previewUrls!.slice(0, 3).map((url, i) => (
+                    <div
+                      key={`${url}-${i}`}
+                      className="absolute overflow-hidden rounded-[15px] border border-white/15 bg-ink-800 shadow-[0_18px_34px_-18px_rgba(0,0,0,0.95)]"
+                      style={{ width: 82, height: 104, right: 12 + i * 38, top: 6 + (i === 1 ? 12 : i === 2 ? 24 : 0), transform: `rotate(${i === 0 ? -7 : i === 1 ? 2 : 8}deg)`, zIndex: 3 - i }}
+                    >
+                      <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_28%,rgba(255,179,209,0.22),rgba(24,14,44,0.9)_70%)]" />
+                      <GameImage src={url} alt="" className="absolute inset-0 !bg-transparent" imgClassName="object-contain p-1.5 drop-shadow-[0_6px_8px_rgba(0,0,0,0.55)]" />
+                    </div>
+                  ))}
+                </div>
+              )}
               {selectedItem && (
-                <div className="flex max-w-[280px] items-center gap-3 rounded-2xl border border-ember-500/25 bg-ember-500/[0.07] px-3.5 py-3">
+                <div className="relative flex max-w-[280px] items-center gap-3 rounded-2xl border border-sakura-300/30 bg-gradient-to-r from-sakura-400/[0.14] to-moon-400/[0.07] px-3.5 py-3 shadow-[0_12px_28px_-20px_rgba(244,95,153,0.8)]">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sakura-200/25 bg-sakura-400/15 text-sakura-100">
+                    <SakuraBlossom className="h-4 w-4" />
+                  </span>
                   <div className="min-w-0">
-                    <div className="text-[10.5px] font-extrabold uppercase tracking-[0.13em] text-ember-400/85">Выбрано</div>
+                    <div className="text-[10.5px] font-extrabold uppercase tracking-[0.13em] text-sakura-200/85">Выбрано</div>
                     <div className="mt-0.5 truncate text-[12.5px] font-bold text-white">{selectedItem.name}</div>
                   </div>
                 </div>

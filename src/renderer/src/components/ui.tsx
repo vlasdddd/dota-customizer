@@ -102,8 +102,8 @@ export function FavoriteButton({ active, onClick, className, size = 'md' }: { ac
         'inline-flex items-center justify-center rounded-xl border backdrop-blur-md transition-all duration-200 active:scale-90',
         size === 'md' ? 'h-9 w-9' : 'h-8 w-8',
         active
-          ? 'border-amber-400/45 bg-amber-400/20 text-amber-300 shadow-[0_4px_18px_-6px_rgba(251,191,36,0.55)]'
-          : 'border-white/10 bg-black/35 text-slate-300 hover:border-white/25 hover:bg-black/55 hover:text-white',
+          ? 'border-sakura-300/55 bg-sakura-400/25 text-ember-300 shadow-[0_4px_20px_-6px_rgba(244,95,153,0.65)]'
+          : 'border-white/10 bg-black/35 text-slate-300 hover:border-sakura-200/35 hover:bg-black/55 hover:text-white',
         className
       )}
     >
@@ -146,9 +146,10 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
-        className={cn('animate-scale-in relative w-full overflow-hidden rounded-[28px] border border-white/[0.12] bg-ink-875/95 shadow-[0_44px_110px_-24px_rgba(0,0,0,0.92),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl', width)}
+        className={cn('glass-strong animate-scale-in relative w-full overflow-hidden rounded-[28px] border border-sakura-200/[0.16] shadow-[0_46px_120px_-24px_rgba(0,0,0,0.95),0_0_60px_-30px_rgba(244,95,153,0.55),inset_0_1px_0_rgba(255,255,255,0.08)]', width)}
       >
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-[radial-gradient(600px_140px_at_50%_0%,rgba(234,180,90,0.12),transparent_70%)]" />
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-[radial-gradient(620px_150px_at_50%_0%,rgba(255,134,180,0.2),transparent_70%)]" />
+        <div className="pointer-events-none absolute -right-16 -top-20 h-52 w-52 rounded-full bg-moon-400/15 blur-3xl" />
         <div className="relative">{children}</div>
       </div>
     </div>,
@@ -184,7 +185,7 @@ export function ToastStack({ toasts, onDismiss }: { toasts: ToastItem[]; onDismi
         return (
           <div
             key={toast.id}
-            className="animate-toast-in pointer-events-auto flex items-start gap-3 rounded-2xl border border-white/[0.09] bg-ink-800/95 p-4 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.85)] backdrop-blur-xl"
+            className="glass-strong animate-toast-in pointer-events-auto flex items-start gap-3 rounded-2xl border border-sakura-200/[0.14] p-4 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.9),0_0_30px_-18px_rgba(244,95,153,0.45)]"
           >
             <Icon className={cn('mt-0.5 h-5 w-5 shrink-0', color)} strokeWidth={2} />
             <div className="min-w-0 flex-1">
@@ -213,7 +214,7 @@ export function ToastStack({ toasts, onDismiss }: { toasts: ToastItem[]; onDismi
 /* ---------- Прочее ---------- */
 
 export function Spinner({ className }: { className?: string }): React.JSX.Element {
-  return <Loader2 className={cn('h-5 w-5 animate-spin text-ember-400', className)} strokeWidth={2.2} />
+  return <Loader2 className={cn('h-5 w-5 animate-spin text-sakura-300', className)} strokeWidth={2.2} />
 }
 
 export function EmptyState({
@@ -229,8 +230,8 @@ export function EmptyState({
 }): React.JSX.Element {
   return (
     <div className="panel flex min-h-[380px] flex-col items-center justify-center px-8 py-14 text-center">
-      <div className="relative mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/[0.035] text-ember-400">
-        <div className="absolute inset-0 rounded-2xl bg-ember-500/10 blur-xl" />
+      <div className="relative mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-sakura-300/20 bg-sakura-400/[0.07] text-sakura-300">
+        <div className="absolute inset-0 rounded-2xl bg-sakura-500/15 blur-xl" />
         <span className="relative">{icon}</span>
       </div>
       <h3 className="text-lg font-extrabold tracking-tight text-white">{title}</h3>

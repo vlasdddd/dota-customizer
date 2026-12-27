@@ -7,6 +7,46 @@ import { ATTR_COLORS, ATTR_LABELS, COMPLEXITY_LABELS, ROLE_LABELS } from '@share
 import { CategoryIcon } from '../lib/icons'
 import { cn, countLabel, plural } from '../lib/format'
 import { EmptyState, FavoriteButton, GameImage } from '../components/ui'
+import { SakuraBlossom, SakuraSprig } from '../components/Decor'
+
+function CategoryArtwork({ urls, isHeroes }: { urls: string[]; isHeroes: boolean }): JSX.Element {
+  const cards = urls.slice(0, 3)
+  return (
+    <div className="pointer-events-none absolute inset-y-0 right-0 w-[64%] overflow-hidden [mask-image:linear-gradient(90deg,transparent,black_44%)]">
+      <div className="absolute -right-10 -top-16 h-56 w-56 rounded-full bg-sakura-500/20 blur-3xl transition-opacity duration-500 group-hover:opacity-100" />
+      <div className="absolute right-0 top-1/2 h-40 w-40 -translate-y-1/2 rounded-full border border-white/[0.06]" />
+      <div className="absolute right-7 top-1/2 h-56 w-56 -translate-y-1/2 rounded-full border border-dashed border-sakura-200/[0.09] transition-transform duration-700 group-hover:scale-105" />
+      <SakuraSprig className="absolute -right-4 -top-3 h-32 w-32 text-sakura-200/55 transition-transform duration-700 group-hover:rotate-6 group-hover:scale-105" />
+      {cards.length > 0 && cards.map((url, i) => {
+        const rotate = i === 0 ? -8 : i === 1 ? 2 : 9
+        const right = 8 + i * 41
+        const top = 36 + (i === 1 ? 20 : i === 2 ? 48 : 0)
+        return (
+          <div
+            key={`${url}-${i}`}
+            className="absolute overflow-hidden rounded-[15px] border border-white/15 bg-ink-800 shadow-[0_20px_36px_-18px_rgba(0,0,0,0.95),0_0_0_1px_rgba(255,179,209,0.06)] transition-all duration-500 ease-out group-hover:-translate-y-2 group-hover:border-sakura-200/35"
+            style={{ width: 84, height: 112, right, top, zIndex: 3 - i, transform: `rotate(${rotate}deg)` }}
+          >
+            <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_28%,rgba(255,179,209,0.24),rgba(24,14,44,0.9)_70%)]" />
+            <GameImage
+              src={url}
+              alt=""
+              className="absolute inset-0 !bg-transparent"
+              imgClassName={isHeroes ? 'object-cover object-top' : 'object-contain p-1.5 drop-shadow-[0_6px_8px_rgba(0,0,0,0.55)]'}
+              fallback={<div className="flex h-full w-full items-center justify-center text-sakura-200/30"><SakuraBlossom className="h-9 w-9" /></div>}
+            />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-ink-950/65 to-transparent" />
+          </div>
+        )
+      })}
+      {cards.length === 0 && (
+        <div className="absolute right-12 top-1/2 flex h-28 w-28 -translate-y-1/2 items-center justify-center rounded-[26px] border border-white/10 bg-white/[0.04] text-sakura-200/30">
+          <SakuraBlossom className="h-16 w-16" />
+        </div>
+      )}
+    </div>
+  )
+}
 
 export function CreateCategories({
   categories,
@@ -30,20 +70,25 @@ export function CreateCategories({
   return (
     <div className="scroll-thin h-full overflow-y-auto overscroll-contain">
       <div className="animate-fade-up mx-auto w-full max-w-[1480px] px-7 pb-14 pt-7 xl:px-9">
-        <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <div className="eyebrow">Создать пак</div>
-            <h1 className="mt-1.5 text-[30px] font-black leading-tight tracking-[-0.035em] text-white">Выберите категорию</h1>
+        <div className="relative mb-7 flex flex-wrap items-end justify-between gap-4">
+          <div className="relative">
+            <div className="eyebrow flex items-center gap-2">
+              <SakuraBlossom className="h-4 w-4 text-sakura-300 drop-shadow-[0_0_8px_rgba(255,134,180,0.7)]" />
+              Создать пак
+            </div>
+            <h1 className="text-gradient-sakura mt-1.5 text-[32px] font-black leading-tight tracking-[-0.04em]">Выберите категорию</h1>
             <p className="mt-1.5 max-w-xl text-[13.5px] leading-relaxed text-slate-400">
               Косметика героев и мира Dota 2 — соберите свой образ и добавьте его в общий пак.
             </p>
           </div>
           <div className="flex items-center gap-2.5">
-            <div className="hidden items-center gap-2 rounded-xl border border-white/[0.08] bg-ink-875/60 px-3.5 py-2.5 text-[12px] text-slate-400 md:flex">
-              <Database className="h-4 w-4 text-ember-400" />
-              <span><span className="font-bold text-slate-200">{heroes.length}</span> героев</span>
+            <div className="glass-strong hidden items-center gap-2.5 rounded-2xl border border-sakura-200/[0.13] px-4 py-2.5 text-[12px] text-slate-400 shadow-[0_16px_36px_-24px_rgba(0,0,0,0.9)] md:flex">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-sakura-300/25 bg-sakura-400/10 text-sakura-200">
+                <Database className="h-4 w-4" />
+              </span>
+              <span><span className="font-bold text-slate-100">{heroes.length}</span> героев</span>
               <span className="text-slate-700">·</span>
-              <span><span className="font-bold text-slate-200">{totalItems.toLocaleString('ru-RU')}</span> предметов</span>
+              <span><span className="font-bold text-slate-100">{totalItems.toLocaleString('ru-RU')}</span> предметов</span>
             </div>
             {packCount > 0 && (
               <button type="button" onClick={onOpenPack} className="btn btn-outline">
@@ -53,58 +98,50 @@ export function CreateCategories({
           </div>
         </div>
 
-        <div className="mb-3.5 flex items-center justify-between px-1">
-          <h2 className="text-[15px] font-extrabold tracking-[-0.02em] text-slate-200">Категории</h2>
-          <span className="text-[11.5px] text-slate-500">{categories.length} разделов</span>
+        <div className="mb-4 flex items-center justify-between px-1">
+          <h2 className="flex items-center gap-2.5 text-[15px] font-extrabold tracking-[-0.02em] text-slate-100">
+            Категории
+            <span className="h-px w-12 bg-gradient-to-r from-sakura-300/50 to-transparent" />
+          </h2>
+          <span className="rounded-full border border-white/[0.07] bg-white/[0.03] px-2.5 py-1 text-[11px] font-semibold text-slate-400">{categories.length} разделов</span>
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
           {categories.map((cat, index) => {
             const isHeroes = cat.id === 'heroes'
             const count = isHeroes ? heroes.length : cat.count
+            const artworkUrls = isHeroes ? picks.map((h) => h.imageUrl) : (cat.previewUrls || [])
             return (
               <button
                 key={cat.id}
                 type="button"
-                aria-label={isHeroes ? 'Открыть каталог героев' : undefined}
+                aria-label={isHeroes ? 'Открыть каталог героев' : `Открыть категорию ${cat.title}`}
                 onClick={() => (isHeroes ? onOpenHeroes() : onOpenCategory(cat.id))}
-                style={{ animationDelay: `${50 + index * 30}ms` }}
-                className="group animate-fade-up relative flex min-h-[222px] flex-col overflow-hidden rounded-[20px] border border-white/[0.08] bg-ink-875/80 p-5 text-left transition-all duration-250 hover:-translate-y-1 hover:border-ember-400/35 hover:bg-ink-850 hover:shadow-[0_26px_52px_-28px_rgba(0,0,0,0.95),0_0_0_1px_rgba(234,180,90,0.08)]"
+                style={{ animationDelay: `${60 + index * 45}ms` }}
+                className="group card-lift sheen-on-hover relative flex min-h-[238px] animate-fade-up flex-col overflow-hidden rounded-[24px] border border-sakura-200/[0.1] bg-[linear-gradient(152deg,rgba(39,24,69,0.86)_0%,rgba(20,12,38,0.94)_46%,rgba(11,7,23,0.97)_100%)] p-5 text-left hover:-translate-y-1.5 hover:border-sakura-300/40 hover:shadow-[0_28px_58px_-28px_rgba(0,0,0,0.98),0_0_34px_-16px_rgba(244,95,153,0.55)]"
               >
-                <div className="pointer-events-none absolute inset-x-5 top-0 h-px opacity-60" style={{ background: `linear-gradient(90deg, transparent, ${cat.accent}, transparent)` }} />
-                <div className="pointer-events-none absolute -right-14 -top-14 h-36 w-36 rounded-full opacity-0 blur-3xl transition-opacity duration-300 group-hover:opacity-25" style={{ background: cat.accent }} />
-                {isHeroes && (
-                  <div className="pointer-events-none absolute inset-y-0 right-0 w-[58%] overflow-hidden opacity-45 [mask-image:linear-gradient(90deg,transparent,black_55%)]">
-                    <div className="absolute inset-0 bg-[radial-gradient(circle_at_70%_35%,rgba(139,108,255,0.4),transparent_68%)]" />
-                    {picks.map((hero, i) => (
-                      <div
-                        key={hero.id}
-                        className="absolute overflow-hidden rounded-xl border border-white/15 bg-ink-800 shadow-[0_16px_30px_-16px_rgba(0,0,0,0.9)]"
-                        style={{ width: 76, height: 104, right: 8 + i * 38, top: 28 + (i === 1 ? 20 : i === 2 ? 46 : 0), transform: `rotate(${i === 0 ? -6 : i === 1 ? 2 : 7}deg)`, zIndex: 3 - i }}
-                      >
-                        <GameImage src={hero.imageUrl} alt={hero.name} className="h-full w-full" imgClassName="object-cover object-top" eager />
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <div className="pointer-events-none absolute inset-x-5 top-0 h-px opacity-80" style={{ background: `linear-gradient(90deg, transparent, ${cat.accent}, rgba(255,179,209,0.7), transparent)` }} />
+                <div className="pointer-events-none absolute -left-12 -top-16 h-40 w-40 rounded-full opacity-25 blur-3xl transition-opacity duration-500 group-hover:opacity-45" style={{ background: cat.accent }} />
+                <CategoryIcon name={cat.icon} className="pointer-events-none absolute -bottom-6 right-2 h-32 w-32 text-white/[0.035] transition-transform duration-700 group-hover:-rotate-6 group-hover:scale-110" />
+                <CategoryArtwork urls={artworkUrls} isHeroes={isHeroes} />
 
                 <div className="relative flex items-start justify-between gap-3">
                   <div
-                    className="flex h-11 w-11 items-center justify-center rounded-[13px] border transition-transform duration-300 group-hover:scale-105"
-                    style={{ color: cat.accent, background: `${cat.accent}16`, borderColor: `${cat.accent}30` }}
+                    className="flex h-12 w-12 items-center justify-center rounded-[15px] border shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_10px_24px_-16px_rgba(0,0,0,0.9)] backdrop-blur-md transition-all duration-300 group-hover:scale-105 group-hover:rotate-[-4deg]"
+                    style={{ color: cat.accent, background: `linear-gradient(145deg, ${cat.accent}2e, ${cat.accent}10)`, borderColor: `${cat.accent}44` }}
                   >
-                    <CategoryIcon name={cat.icon} className="h-[21px] w-[21px]" />
+                    <CategoryIcon name={cat.icon} className="h-[22px] w-[22px]" />
                   </div>
                 </div>
-                <div className={cn('relative mt-4 flex-1', isHeroes && 'max-w-[62%]')}>
-                  <h3 className="text-[16.5px] font-extrabold tracking-[-0.02em] text-white">{cat.title}</h3>
-                  <p className="mt-1.5 line-clamp-2 text-[12px] leading-relaxed text-slate-400/90">{cat.description}</p>
+                <div className="relative mt-4 max-w-[60%] flex-1">
+                  <h3 className="text-[17px] font-extrabold leading-tight tracking-[-0.025em] text-white transition-colors duration-200 group-hover:text-sakura-100">{cat.title}</h3>
+                  <p className="mt-1.5 line-clamp-2 text-[12px] leading-relaxed text-slate-400/95">{cat.description}</p>
                 </div>
-                <div className="relative mt-3.5 flex items-center justify-between border-t border-white/[0.06] pt-3">
-                  <span className="text-[11.5px] font-bold text-slate-400">
+                <div className="relative mt-3.5 flex items-center justify-between border-t border-sakura-200/[0.08] pt-3">
+                  <span className="text-[11.5px] font-bold text-slate-300">
                     {countLabel(count, isHeroes ? ['герой', 'героя', 'героев'] : ['предмет', 'предмета', 'предметов'])}
                   </span>
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.035] text-slate-400 transition-all duration-200 group-hover:border-ember-400/40 group-hover:bg-ember-400/15 group-hover:text-ember-300">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-sakura-200/[0.12] bg-sakura-400/[0.07] text-sakura-200/80 transition-all duration-200 group-hover:border-sakura-300/50 group-hover:bg-sakura-400/20 group-hover:text-white group-hover:shadow-[0_0_18px_-4px_rgba(244,95,153,0.7)]">
                     <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" strokeWidth={2.2} />
                   </span>
                 </div>
@@ -113,9 +150,10 @@ export function CreateCategories({
           })}
         </div>
 
-        <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-2 text-[11.5px] text-slate-500">
-          <span className="inline-flex items-center gap-1.5"><ShieldCheck className="h-3.5 w-3.5 text-mint-400/80" /> Только клиентская косметика</span>
-          <span className="inline-flex items-center gap-1.5"><ShieldCheck className="h-3.5 w-3.5 text-mint-400/80" /> Steam и файлы игры не изменяются</span>
+        <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl border border-white/[0.055] bg-white/[0.025] px-4 py-3 text-[11.5px] text-slate-500">
+          <span className="inline-flex items-center gap-1.5"><ShieldCheck className="h-3.5 w-3.5 text-mint-400/85" /> Только клиентская косметика</span>
+          <span className="inline-flex items-center gap-1.5"><ShieldCheck className="h-3.5 w-3.5 text-mint-400/85" /> Steam и файлы игры не изменяются</span>
+          <span className="ml-auto inline-flex items-center gap-1.5 text-sakura-200/45"><SakuraBlossom className="h-3.5 w-3.5" /> Ночная сакура</span>
         </div>
       </div>
     </div>
@@ -194,13 +232,13 @@ export function HeroCatalog({
             <span className="text-slate-300">Герои</span>
           </div>
           <div className="flex items-center gap-3">
-            <h1 className="text-[30px] font-black leading-tight tracking-[-0.035em] text-white">Герои Dota 2</h1>
-            <span className="rounded-full border border-white/[0.07] bg-white/[0.04] px-2.5 py-1 text-[11.5px] font-bold text-slate-400">{heroes.length}</span>
+            <h1 className="text-gradient-sakura text-[31px] font-black leading-tight tracking-[-0.04em]">Герои Dota 2</h1>
+            <span className="rounded-full border border-sakura-200/15 bg-sakura-400/[0.08] px-2.5 py-1 text-[11.5px] font-bold text-sakura-100/85">{heroes.length}</span>
           </div>
           <p className="mt-1.5 text-[13.5px] text-slate-400">Выберите героя, чтобы открыть его слоты и собрать косметику из ресурсов игры.</p>
         </div>
-        <div className="flex items-center gap-2 text-[11.5px] text-slate-500">
-          <span className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-2">
+        <div className="flex items-center gap-2 text-[11.5px] text-slate-400">
+          <span className="glass-strong inline-flex items-center gap-1.5 rounded-xl border border-sakura-200/[0.12] px-3 py-2 shadow-[0_12px_28px_-20px_rgba(0,0,0,0.9)]">
             <ShieldCheck className="h-4 w-4 text-mint-400" /> Слоты подбираются под героя
           </span>
         </div>
