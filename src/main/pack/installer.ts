@@ -21,7 +21,9 @@ import { displacedSequenceNames, numberedAs, withMotionOf } from '../game/model-
 import { compiledPathFor } from '../catalog/build'
 import { asModel } from '../game/model-anim'
 import { renamed } from '../game/resource-rename'
-import { references, resourceBlocks } from '../game/resource'
+import { references, resourceBlock, resourceBlocks } from '../game/resource'
+import { readKv3 } from '../game/kv3'
+import { writeKv3 } from '../game/kv3-write'
 import { applyWeatherToEntityLump, weatherFallbackType, weatherProfiles } from '../game/map-weather'
 import { WEATHER_TYPE_BY_PARTICLE } from '../game/weather'
 import { buildSoundEntries } from '../game/item-sounds'
@@ -146,24 +148,59 @@ export function breakParticleCycles(
   target: string,
   bytes: Buffer,
   archive: { read(p: string): Buffer | null },
-  extraEntries: Map<string, VpkWriteEntry>
+  extraEntries: Map<string, VpkWriteEntry>,
+  replacedTargets?: ReadonlySet<string>
 ): Buffer {
   const targetNoC = target.replace(/_c$/i, '').toLowerCase()
-  const targetKey = target.toLowerCase()
   const safeRefs = (buf: Buffer): string[] => {
     try { return references(buf) } catch { return [] }
   }
   const refNoC = (ref: string): string => ref.replace(/_c$/i, '').toLowerCase()
   const isParticleRef = (ref: string): boolean => /\.vpcf$/i.test(ref.replace(/_c$/i, ''))
-  const startRefs = safeRefs(bytes)
-  const direct = startRefs.some((ref) => refNoC(ref) === targetNoC)
-  const holders = new Map<string, { path: string; data: Buffer }>()
-  const seen = new Set<string>([targetKey])
-  const queue: Array<{ path: string; depth: number }> = []
-  for (const ref of startRefs) {
-    if (!isParticleRef(ref) || refNoC(ref) === targetNoC) continue
-    queue.push({ path: compiledPathFor(ref), depth: 1 })
+  // Every stock particle path that this pack replaces, not only this target. A child of one
+  // replaced effect may call another replaced path (the arcana Dismember parents call the stock
+  // pudge_dismember_null placeholder, which itself is replaced by the arcana effect). Those calls
+  // must see the original placeholder, not the other replacement.
+  const replaced = new Set<string>((replacedTargets ? [...replacedTargets] : []).map((p) => refNoC(p)))
+  replaced.add(targetNoC)
+  const frozen = new Map<string, string>() // replaced no-c path -> frozen no-c path
+  const frozenRefFor = (noC: string, compiledHint: string): string => {
+    const had = frozen.get(noC)
+    if (had) return had
+    const stockPath = /_c$/i.test(compiledHint) ? compiledHint : `${compiledHint}_c`
+    const stock = archive.read(stockPath) ?? archive.read(`${compiledHint.replace(/_c$/i, '')}_c`)
+    if (!stock) throw new Error(`Не найден исходный ресурс для заморозки: ${compiledHint}`)
+    const hash = crypto.createHash('sha1').update((compiledHint.replace(/_c$/i, '') + '_c').toLowerCase()).digest('hex').slice(0, 10)
+    const base = path.posix.basename(noC.replace(/\.vpcf$/i, ''))
+    const frozenRef = `particles/dc_frozen/${hash}_${base}`
+    const frozenCompiled = `${frozenRef}_c`
+    if (!extraEntries.has(frozenCompiled.toLowerCase())) {
+      extraEntries.set(frozenCompiled.toLowerCase(), { path: frozenCompiled, data: stock })
+    }
+    frozen.set(noC, frozenRef)
+    return frozenRef
   }
+  const needed = new Set<string>()
+  const holders = new Map<string, { path: string; data: Buffer }>()
+  const seen = new Set<string>([target.toLowerCase()])
+  const queue: Array<{ path: string; depth: number }> = []
+  const noteRefs = (refs: string[]): string[] => {
+    const next: string[] = []
+    for (const ref of refs) {
+      if (!isParticleRef(ref)) continue
+      const noC = refNoC(ref)
+      if (replaced.has(noC)) {
+        needed.add(noC)
+        // Freeze using the referenced spelling; for our own target prefer the compiled target.
+        if (noC === targetNoC) frozenRefFor(noC, target)
+        else frozenRefFor(noC, ref)
+        continue
+      }
+      next.push(ref)
+    }
+    return next
+  }
+  for (const ref of noteRefs(safeRefs(bytes))) queue.push({ path: compiledPathFor(ref), depth: 1 })
   let visited = 0
   while (queue.length > 0 && visited < 256) {
     const { path: childPath, depth } = queue.shift()!
@@ -174,26 +211,26 @@ export function breakParticleCycles(
     if (!data) continue
     visited++
     const refs = safeRefs(data)
-    if (refs.some((ref) => refNoC(ref) === targetNoC)) holders.set(key, { path: childPath, data })
+    const dangerous = refs.filter((ref) => isParticleRef(ref) && replaced.has(refNoC(ref)))
+    if (dangerous.length > 0) holders.set(key, { path: childPath, data })
+    for (const ref of dangerous) {
+      const noC = refNoC(ref)
+      needed.add(noC)
+      if (noC === targetNoC) frozenRefFor(noC, target)
+      else frozenRefFor(noC, ref)
+    }
     if (depth >= 10) continue
-    for (const ref of refs) {
-      if (!isParticleRef(ref) || refNoC(ref) === targetNoC) continue
+    for (const ref of noteRefs(refs.filter((r) => !dangerous.includes(r)))) {
       const next = compiledPathFor(ref)
       if (!seen.has(next.toLowerCase())) queue.push({ path: next, depth: depth + 1 })
     }
   }
-  if (!direct && holders.size === 0) return bytes
-  const stock = archive.read(target)
-  if (!stock) throw new Error(`Не найден исходный ресурс для заморозки: ${target}`)
-  const hash = crypto.createHash('sha1').update(target.toLowerCase()).digest('hex').slice(0, 10)
-  const base = path.posix.basename(targetNoC)
-  const frozenRef = `particles/dc_frozen/${hash}_${base}`
-  const frozenCompiled = `${frozenRef}_c`
-  if (!extraEntries.has(frozenCompiled.toLowerCase())) {
-    extraEntries.set(frozenCompiled.toLowerCase(), { path: frozenCompiled, data: stock })
-  }
+  if (needed.size === 0) return bytes
   const rewrite = (buf: Buffer): Buffer => renamed(buf, (value) => {
-    if (refNoC(value) !== targetNoC) return undefined
+    if (!isParticleRef(value)) return undefined
+    const noC = refNoC(value)
+    const frozenRef = frozen.get(noC)
+    if (!frozenRef) return undefined
     return /_c$/i.test(value) ? `${frozenRef}_c` : frozenRef
   })
   bytes = rewrite(bytes)
@@ -201,6 +238,43 @@ export function breakParticleCycles(
     extraEntries.set(holder.path.toLowerCase(), { path: holder.path, data: rewrite(holder.data) })
   }
   return bytes
+}
+
+/** Pudge's hook projectile particles render the weapon-slot model; when the slot file has the
+ * bracer merged into it (file-only install), point the projectile at a hook-only copy instead. */
+const PUDGE_HOOK_WEAPON_MODEL = 'models/heroes/pudge/righthook.vmdl'
+const PUDGE_HOOK_PROJECTILE_MODEL = 'models/dc_generated/pudge_righthook_only.vmdl'
+
+function retargetHookProjectileParticle(file: Buffer, fromModel: string, toModel: string): Buffer | null {
+  const fromLower = fromModel.replace(/_c$/i, '').toLowerCase()
+  let uses = false
+  try {
+    uses = references(file).some((r) => r.replace(/_c$/i, '').toLowerCase() === fromLower)
+  } catch {
+    return null
+  }
+  if (!uses) return null
+  let out = renamed(file, (value) => {
+    if (value.replace(/_c$/i, '').toLowerCase() !== fromLower) return undefined
+    return /_c$/i.test(value) ? `${toModel}_c` : toModel
+  })
+  try {
+    const block = resourceBlock(out, 'DATA')
+    const kv = readKv3(block.data)
+    const clearSlot = (node: typeof kv.root): void => {
+      if (node.kind === 'object') {
+        for (const [key, value] of node.members) {
+          if (key === 'm_EconSlotName' && value.kind === 'string' && value.value) value.value = ''
+          else clearSlot(value)
+        }
+      } else if (node.kind === 'array') {
+        for (const item of node.items) clearSlot(item)
+      }
+    }
+    clearSlot(kv.root)
+    out = block.replace(writeKv3(kv))
+  } catch { /* a particle without DATA stays with the renamed reference */ }
+  return out
 }
 
 export function withRingLine(text: string, on: boolean): string {
@@ -1058,6 +1132,10 @@ export class PackInstaller {
         const entries: VpkWriteEntry[] = []
         const frozenEntries = new Map<string, VpkWriteEntry>()
         const patchedSnapshots = new Map<string, Buffer>()
+        const replacedParticles = new Set(
+          [...planned.entries()].filter(([, e]) => e.kind === 'particle').map(([t]) => t.replace(/_c$/i, '').toLowerCase())
+        )
+        let pudgeHookOnly: Buffer | null = null
         for (const [target, entry] of planned) {
           let bytes = archive.read(entry.source)
           if (!bytes) throw new Error(`Не удалось прочитать ресурс ${entry.source}`)
@@ -1124,6 +1202,9 @@ export class PackInstaller {
             }
           }
           if (entry.kind === 'model' && entry.mergeModels.length > 0) {
+            if (target.toLowerCase() === `${PUDGE_HOOK_WEAPON_MODEL}_c`.toLowerCase()) {
+              pudgeHookOnly = Buffer.from(bytes)
+            }
             const donors = [...new Set(entry.mergeModels.map((m) => planned.get(m)?.source ?? m))]
             for (const mergeSource of donors) {
               let donor = archive.read(mergeSource)
@@ -1169,7 +1250,7 @@ export class PackInstaller {
           // every edge back to the target to a frozen stock copy so the recursion does not eat
           // the effect before its chains/models can spawn.
           if (entry.kind === 'particle') {
-            bytes = breakParticleCycles(target, bytes, archive, frozenEntries)
+            bytes = breakParticleCycles(target, bytes, archive, frozenEntries, replacedParticles)
           }
           if (entry.kind === 'model' && entry.stripCloth) {
             try { bytes = withoutCloth(bytes) } catch { /* модель без читаемого PHYS остаётся как есть */ }
@@ -1272,6 +1353,31 @@ export class PackInstaller {
           if (!entries.some((e) => e.path.toLowerCase() === snapshotPath.toLowerCase())) {
             entries.push({ path: snapshotPath, data })
           }
+        }
+        if (pudgeHookOnly) {
+          // The hero's weapon slot file carries hook + bracer for the combined body model. Every
+          // Pudge hook projectile particle renders the weapon slot in flight, so point those
+          // particles at a hook-only copy; otherwise the bracer (the arm base/reel) flies with it.
+          const extraParticles = new Map<string, VpkWriteEntry>()
+          for (const e of entries) {
+            if (/\.vpcf_c$/i.test(e.path)) extraParticles.set(e.path.toLowerCase(), e)
+          }
+          for (const item of archive.list()) {
+            if (!/\.vpcf_c$/i.test(item.path) || !/pudge/i.test(item.path)) continue
+            const key = item.path.toLowerCase()
+            if (!extraParticles.has(key)) extraParticles.set(key, { path: item.path, data: Buffer.alloc(0) })
+          }
+          let addedHook = false
+          for (const [key, e] of extraParticles) {
+            let data = e.data.length > 0 ? e.data : archive.read(e.path)
+            if (!data) continue
+            const patched = retargetHookProjectileParticle(data, PUDGE_HOOK_WEAPON_MODEL, PUDGE_HOOK_PROJECTILE_MODEL)
+            if (!patched) continue
+            if (e.data.length > 0) e.data = patched
+            else entries.push({ path: e.path, data: patched })
+            addedHook = true
+          }
+          if (addedHook) entries.push({ path: `${PUDGE_HOOK_PROJECTILE_MODEL}_c`, data: pudgeHookOnly })
         }
         if (plan.soundSwaps.length > 0 || plan.voiceCues.length > 0) {
           const existingPaths = new Set(entries.map((e) => e.path))

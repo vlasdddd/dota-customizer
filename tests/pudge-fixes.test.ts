@@ -199,7 +199,8 @@ describe.skipIf(!fs.existsSync(STOCK))('Pudge fixes', () => {
 
       // With the full Golden Ripper + arcana loadout the hero body must play the harpoon variants
       // of the stock sequences: their hh_base bone puts the hook into the arm socket. Plain arcana
-      // clips (arc_mid_pudge_idle, arc_high_pudge_loadout_ti7) move hh_base away to the belt.
+      // clips (arc_mid_pudge_idle, arc_high_pudge_loadout_ti7) move hh_base away to the belt, so
+      // the unplaced plain variants lose their activities and only the harpoon clips compete.
       const stockPlain = read('models/heroes/pudge/pudge.vmdl_c')
       const body = installed.read('models/heroes/pudge/pudge.vmdl_c')!
       const stockSeq = sequenceFacts(stockPlain)
@@ -209,6 +210,49 @@ describe.skipIf(!fs.existsSync(STOCK))('Pudge fixes', () => {
         expect(at).toBeGreaterThanOrEqual(0)
         const mapped = bodySeq.names[at]
         expect(mapped, `${stockName} -> ${mapped}`).toMatch(/(^|_)hh(_|$)/i)
+      }
+      expect(bodySeq.activity('arc_mid_pudge_idle')).not.toContain('ACT_DOTA_IDLE')
+      expect(bodySeq.activity('arc_pudge_loadout')).not.toContain('ACT_DOTA_LOADOUT')
+
+      // Pudge's hook projectile particle renders the weapon model. It must get the hook-only copy,
+      // not the combined hook+bracer file (otherwise the bracer/reel flies with the thrown hook).
+      const projectilePath = 'models/dc_generated/pudge_righthook_only.vmdl_c'
+      expect(installed.has(projectilePath)).toBe(true)
+      expect(resourceBlocks(installed.read(projectilePath)!).filter((b) => b.name === 'MDAT')).toHaveLength(1)
+      for (const particlePath of [
+        'particles/econ/items/pudge/pudge_ti6_immortal_gold/pudge_ti6_meathook_gold_hook.vpcf_c',
+        'particles/units/heroes/hero_pudge/pudge_meathook_hook.vpcf_c'
+      ]) {
+        const particle = installed.read(particlePath)
+        expect(particle, particlePath).not.toBeNull()
+        const refs = references(particle!)
+        expect(refs).toContain('models/dc_generated/pudge_righthook_only.vmdl')
+        expect(refs).not.toContain('models/heroes/pudge/righthook.vmdl')
+        const root = readKv3(resourceBlock(particle!, 'DATA').data).root
+        const renderer = root.kind === 'object' ? (root.members.get('m_Renderers') as any)?.items?.[0] : undefined
+        expect(renderer?.members?.get('m_EconSlotName')?.value).toBe('')
+      }
+
+      // All Dismember gib variants (not only the default one) call the stock pudge_dismember_null
+      // placeholder from their parent particles. Each variant's parents must point at the frozen
+      // empty stock placeholder, never at the replaced path (which is the arcana effect and would
+      // spawn an extra default Dismember / white aura on top of the variant).
+      const stockDismemberNull = read('particles/units/heroes/hero_pudge/pudge_dismember_null.vpcf_c')
+      for (const variant of ['default', 'fire', 'electric', 'ice', 'ethereal', 'stone', 'wood', 'goo', 'motor']) {
+        for (const side of ['a', 'b']) {
+          const parentPath = `particles/econ/items/pudge/pudge_arcana/${variant}/pudge_arcana_dismember_parent_${side}_${variant}.vpcf_c`
+          const parent = installed.read(parentPath)
+          expect(parent, parentPath).not.toBeNull()
+          const refs = references(parent!)
+          expect(
+            refs.some((r) => r.replace(/_c$/i, '').toLowerCase() === 'particles/units/heroes/hero_pudge/pudge_dismember_null.vpcf'),
+            parentPath
+          ).toBe(false)
+          const frozenRef = refs.find((r) => /dc_frozen/i.test(r))
+          expect(frozenRef, parentPath).toBeTruthy()
+          const frozen = installed.read(/_c$/i.test(frozenRef!) ? frozenRef! : `${frozenRef}_c`)!
+          expect(resourceBlock(frozen, 'DATA').data.equals(resourceBlock(stockDismemberNull, 'DATA').data)).toBe(true)
+        }
       }
     } finally {
       installed?.close()

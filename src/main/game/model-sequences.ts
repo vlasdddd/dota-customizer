@@ -310,6 +310,23 @@ export function displacedSequenceNames(model: Buffer, plain: Buffer, activeModif
       const acts = theirs.byName.get(plainName.toLowerCase())
       if (acts && !needsActive(acts)) protectedTargets.add(got.toLowerCase())
     }
+    const keyOf = (acts: string[] | undefined) => [...new Set((acts ?? []).map((a) => a.toLowerCase()).filter(Boolean))].sort().join('|')
+    // Sequences the item activates with an equipped modifier (harpoon, ...) define the effective
+    // activity sets the game can choose. A leftover plain variant with the same effective set
+    // would compete with them in the activity lookup (Pudge's arc_mid_pudge_idle / arc_pudge_loadout
+    // next to hh_idle / hh_loadout), so it loses its activities unless it is the exact-name stock
+    // sequence at its own stock slot (Lina's loadout_alt_facial).
+    const activeKeys = new Set<string>()
+    const exactStock = new Set<string>()
+    for (let i = 0; i < theirs.names.length && i < ours.names.length; i++) {
+      const plainName = theirs.names[i]
+      const got = ours.names[i]
+      if (plainName && got && plainName.toLowerCase() === got.toLowerCase()) exactStock.add(got.toLowerCase())
+    }
+    for (const [name, acts] of ours.byName) {
+      if (!acts.some((a) => active.has(a.toLowerCase()))) continue
+      activeKeys.add(keyOf(acts.filter((a) => !active.has(a.toLowerCase()))))
+    }
     const out: string[] = []
     for (let i = 0; i < theirs.names.length; i++) {
       const plainName = theirs.names[i]
@@ -324,6 +341,31 @@ export function displacedSequenceNames(model: Buffer, plain: Buffer, activeModif
       if (needsActive(acts)) continue
       if (protectedTargets.has(key)) continue
       if (!out.includes(key)) out.push(key)
+    }
+    // Leftover plain variants that would compete with an activated one for the same effective
+    // activity set lose their activities unless they are an exact-name stock sequence.
+    for (const [name, acts] of ours.byName) {
+      const key = name.toLowerCase()
+      if (exactStock.has(key) || needsActive(acts) || out.includes(key)) continue
+      const eff = acts.filter((a) => !active.has(a.toLowerCase()))
+      if (eff.some((a) => a.startsWith('ACT_')) && activeKeys.has(keyOf(eff))) out.push(key)
+    }
+    // Sequences the item brings beyond the stock list were not placed at any stock index. If they
+    // do not use an active modifier, their plain activity would let the game pick them over the
+    // numbered stock slot (Pudge's arc_mid_pudge_idle next to hh_idle), so silence them too.
+    const placed = new Set<string>()
+    for (let i = 0; i < theirs.names.length && i < ours.names.length; i++) {
+      const got = ours.names[i]
+      if (got) placed.add(got.toLowerCase())
+    }
+    for (let i = theirs.names.length; i < ours.names.length; i++) {
+      const extra = ours.names[i]
+      if (!extra) continue
+      const key = extra.toLowerCase()
+      if (placed.has(key) || out.includes(key)) continue
+      const acts = ours.byName.get(key)
+      if (!acts || needsActive(acts)) continue
+      out.push(key)
     }
     return out
   } catch {

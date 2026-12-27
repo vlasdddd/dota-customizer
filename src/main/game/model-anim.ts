@@ -67,6 +67,9 @@ function playWithout(
     const acts = activities(x)
     if (!acts || needed.has(x)) continue
     if (displaced) {
+      // Stock-position sequences stay protected; `displaced` also lists the item's leftover
+      // variants that are not placed at any stock index (e.g. arc_mid_pudge_idle after hh_idle
+      // took the idle slot), so they cannot hijack the game's activity lookup.
       if (displaced.has(nameOfItem(x))) acts.items = acts.items.filter((a) => !isAct(a))
       continue
     }
