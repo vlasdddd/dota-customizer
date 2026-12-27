@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { VpkArchive } from '../src/main/game/vpk'
-import { buildCatalog, UNUSUAL_NORTHERN_BLIGHT_ID, FROSTBLOOM_PARTICLE } from '../src/main/catalog/build'
+import { buildCatalog, UNUSUAL_NORTHERN_BLIGHT_ID, UNUSUAL_POWDERSLED_CANNON_ID, FROSTBLOOM_PARTICLE, POWDERSLED_CANNON_AMBIENT } from '../src/main/catalog/build'
 import { selectCategoryPreviewItems } from '../src/main/catalog/service'
 import { CATEGORY_DEFS } from '../src/shared/categories'
 import { displacedSequenceNames, numberedAs, withMotionOf } from '../src/main/game/model-sequences'
@@ -279,6 +279,84 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
       expect(modelParticleEntries(head).map((p) => p.path)).toContain(FROSTBLOOM_PARTICLE)
       // Тело Invoker не переопределяется: иначе эффект самоцвета растянулся бы на всего героя.
       expect(installed.has('models/heroes/invoker/invoker.vmdl_c')).toBe(false)
+    } finally {
+      installed?.close()
+      db?.close()
+      try { fs.rmSync(root, { recursive: true, force: true }) } catch { /* Windows may hold files briefly */ }
+    }
+  }, 30000)
+
+  it('Unusual Powdersled Rookery Cannon — Frostbloom: пушка Techies с ambient-частицей самоцвета 826', () => {
+    const item = data.items[UNUSUAL_POWDERSLED_CANNON_ID]
+    expect(item).toBeDefined()
+    expect(item.name).toBe('Unusual Powdersled Rookery Cannon — Frostbloom')
+    expect(item.heroIds).toEqual(['techies'])
+    expect(item.rarity).toBe('unusual')
+    expect(item.apply.model).toBe('models/items/techies/frostivus2018_techies_squad_penguins_weapon/frostivus2018_techies_squad_penguins_weapon.vmdl')
+    expect(item.apply.particleCreate).toEqual([
+      { path: POWDERSLED_CANNON_AMBIENT, asset: '' },
+      { path: FROSTBLOOM_PARTICLE, asset: '' }
+    ])
+    expect(data.heroes.techies.slots.find((s) => s.id === 'weapon')?.itemIds).toContain(UNUSUAL_POWDERSLED_CANNON_ID)
+    // Обычная пушка остаётся отдельной карточкой и не получает эффект самоцвета.
+    const plain = data.items['12834']
+    expect(plain.name).toBe('Powdersled Rookery Cannon')
+    expect(plain.apply.particleCreate).toEqual([{ path: POWDERSLED_CANNON_AMBIENT, asset: '' }])
+
+    const plan = planPack([heroConfig('techies', 'Techies', 'weapon', UNUSUAL_POWDERSLED_CANNON_ID, item.name)], data, archive)
+    expect(plan.errors).toEqual([])
+    expect(plan.plans[0].status).toBe('ready')
+    const weapon = plan.files.find((f) => f.target === 'models/heroes/techies/techies_spleen_weapon.vmdl_c')
+    expect(weapon?.source).toBe('models/items/techies/frostivus2018_techies_squad_penguins_weapon/frostivus2018_techies_squad_penguins_weapon.vmdl_c')
+    expect(weapon?.injectParticles).toEqual([POWDERSLED_CANNON_AMBIENT, FROSTBLOOM_PARTICLE])
+
+    const plainPlan = planPack([heroConfig('techies', 'Techies', 'weapon', '12834', plain.name)], data, archive)
+    expect(plainPlan.errors).toEqual([])
+    expect(plainPlan.files.find((f) => f.target === 'models/heroes/techies/techies_spleen_weapon.vmdl_c')?.injectParticles).toEqual([POWDERSLED_CANNON_AMBIENT])
+  })
+
+  it('Unusual Powdersled Rookery Cannon — Frostbloom ставит эффект на пушку Techies, а не на тело героя', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-techies-frostbloom-'))
+    let db: Db | null = null
+    let installed: VpkArchive | null = null
+    try {
+      const dataDir = path.join(root, 'data')
+      const installDir = path.join(root, 'dota')
+      const gameDir = path.join(installDir, 'game', 'dota')
+      const modFolder = path.join(installDir, 'game', 'dota_russian')
+      fs.mkdirSync(path.join(gameDir, 'cfg'), { recursive: true })
+      fs.mkdirSync(modFolder, { recursive: true })
+      fs.writeFileSync(path.join(gameDir, 'cfg', 'boot.vcfg'), '"boot"\n{\n\t"UILanguage"\t\t"russian"\n\t"AudioLanguage"\t\t"english"\n}\n')
+      fs.writeFileSync(path.join(gameDir, 'pak01_dir.vpk'), 'x')
+      fs.writeFileSync(path.join(gameDir, 'pak01_000.vpk'), 'x')
+      const info = {
+        found: true, installDir, gameDir, version: 'test', versionDate: 'today', build: '1',
+        indexHash: archive.indexHash, indexEntries: archive.size, audioLanguage: 'english', uiLanguage: 'russian',
+        modFolder: 'dota_russian', modFolderPath: modFolder, modFolderReason: 'test', dotaRunning: false, modFolderFiles: [] as string[]
+      }
+      const catalog = {
+        data, archive, detect: { info, installDir, steam: null }, lastUpdateReport: null,
+        refreshDetection: () => { info.modFolderFiles = []; return { info, installDir, steam: null } },
+        requireData: () => ({ data, archive }), getBootstrap: () => ({}), initialize: async () => {}, closeArchive: () => {}
+      }
+      db = new Db(path.join(dataDir, 'test.db'))
+      const installer = new PackInstaller({ dataDir, db, catalog: catalog as any, emit: () => {}, isDotaRunning: () => false })
+      const item = data.items[UNUSUAL_POWDERSLED_CANNON_ID]
+      db.saveConfig({
+        category: 'heroes', targetId: 'techies', title: 'Techies', subtitle: '', imageUrl: '',
+        selections: [{ slot: 'weapon', itemId: item.id, itemName: item.name, imageUrl: '', support: 'full' }]
+      })
+      const report = await installer.install()
+      expect(report.ok, report.error ?? '').toBe(true)
+      installed = new VpkArchive(path.join(modFolder, 'pak30_dir.vpk'))
+      const weapon = installed.read('models/heroes/techies/techies_spleen_weapon.vmdl_c')
+      expect(weapon).not.toBeNull()
+      const weaponParticles = modelParticleEntries(weapon).map((p) => p.path)
+      expect(weaponParticles).toContain(POWDERSLED_CANNON_AMBIENT)
+      expect(weaponParticles).toContain(FROSTBLOOM_PARTICLE)
+      // Тело Techies не получает эффект самоцвета: он остаётся только на модели пушки.
+      const body = installed.read('models/heroes/techies/techies.vmdl_c')
+      if (body) expect(modelParticleEntries(body).map((p) => p.path)).not.toContain(FROSTBLOOM_PARTICLE)
     } finally {
       installed?.close()
       db?.close()

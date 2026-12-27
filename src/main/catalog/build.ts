@@ -63,8 +63,10 @@ const STRUCTURE_PREFAB_SET = new Set<string>(STRUCTURE_PREFABS)
 /** Стоковая частица, которую игра использует как пустой модификатор эффекта атаки. */
 const ATTACK_MODIFIER_STOCK = 'particles/econ/attack/attack_modifier_empty.vpcf'
 
-/** Unusual-вариант головы Northern Blight Style с самоцветом Frostbloom (атрибут 826). */
+/** Unusual-варианты предметов с самоцветом Frostbloom (атрибут 826): Invoker — голова, Techies — пушка. */
 export const UNUSUAL_NORTHERN_BLIGHT_ID = '12762-unusual-frostbloom'
+export const UNUSUAL_POWDERSLED_CANNON_ID = '12834-unusual-frostbloom'
+export const POWDERSLED_CANNON_AMBIENT = 'particles/econ/items/techies/techies_squad_penguins/techies_squad_penguins_weapon_ambient.vpcf'
 export const FROSTBLOOM_PARTICLE = 'particles/econ/seasonal/seasonal_ambient_silver.vpcf'
 
 const SLOT_ORDER = [
@@ -833,43 +835,48 @@ export function buildCatalog(input: BuildCatalogInput): CatalogData {
     }
   }
 
-  // Unusual Northern Blight Style: в игре это та же голова 12762 с самоцветом Frostbloom,
-  // который добавляет герою ambient-частицу 826 (seasonal_ambient_silver). Собираем локальный
-  // вариант из ресурсов установленной Dota 2: модель головы + штатная частица.
-  const northernBlightHead = catalogItems['12762']
-  const invoker = heroes.invoker
-  const invokerHeadSlot = invoker?.slots.find((s) => s.id === 'head')
-  if (
-    northernBlightHead &&
-    invoker &&
-    invokerHeadSlot &&
-    northernBlightHead.prefab === 'wearable' &&
-    northernBlightHead.slot === 'head' &&
-    northernBlightHead.heroIds.includes('invoker') &&
-    northernBlightHead.apply.model &&
-    archive.has(compiledPathFor(northernBlightHead.apply.model)) &&
-    archive.has(compiledPathFor(FROSTBLOOM_PARTICLE)) &&
-    !catalogItems[UNUSUAL_NORTHERN_BLIGHT_ID]
-  ) {
-    catalogItems[UNUSUAL_NORTHERN_BLIGHT_ID] = {
-      ...northernBlightHead,
-      id: UNUSUAL_NORTHERN_BLIGHT_ID,
-      name: 'Unusual Northern Blight Style — Frostbloom',
-      description: 'Northern Blight Style с эффектом самоцвета Frostbloom (Unusual Effect Gem).',
+  // Unusual-варианты с самоцветом Frostbloom: в игре это тот же предмет с атрибутом 826,
+  // который добавляет ambient-частицу seasonal_ambient_silver. Собираем локальный вариант
+  // из ресурсов установленной Dota 2: модель предмета + штатная частица самоцвета.
+  const addUnusualFrostbloom = (
+    baseId: string,
+    variantId: string,
+    variantName: string,
+    baseName: string,
+    heroKey: string,
+    slotId: string
+  ): void => {
+    const base = catalogItems[baseId]
+    const hero = heroes[heroKey]
+    const slot = hero?.slots.find((s) => s.id === slotId)
+    if (!base || !hero || !slot) return
+    if (base.prefab !== 'wearable' || !base.heroIds.includes(heroKey) || !slot.itemIds.includes(baseId)) return
+    if (!base.apply.model || !archive.has(compiledPathFor(base.apply.model))) return
+    if (!archive.has(compiledPathFor(FROSTBLOOM_PARTICLE)) || catalogItems[variantId]) return
+    catalogItems[variantId] = {
+      ...base,
+      id: variantId,
+      name: variantName,
+      description: `${baseName} с эффектом самоцвета Frostbloom (Unusual Effect Gem).`,
       rarity: 'unusual',
       rarityLabel: 'Unusual',
       baseItem: false,
-      heroIds: ['invoker'],
+      heroIds: [heroKey],
       apply: {
-        ...northernBlightHead.apply,
+        ...base.apply,
         particleCreate: [
-          ...northernBlightHead.apply.particleCreate,
+          ...base.apply.particleCreate,
           { path: FROSTBLOOM_PARTICLE, asset: '' }
         ]
       }
     }
-    invokerHeadSlot.itemIds.push(UNUSUAL_NORTHERN_BLIGHT_ID)
+    slot.itemIds.push(variantId)
   }
+
+  // Invoker: голова Northern Blight Style (12762) с самоцветом Frostbloom.
+  addUnusualFrostbloom('12762', UNUSUAL_NORTHERN_BLIGHT_ID, 'Unusual Northern Blight Style — Frostbloom', 'Northern Blight Style', 'invoker', 'head')
+  // Techies: пушка Powdersled Rookery Cannon (12834) с самоцветом Frostbloom.
+  addUnusualFrostbloom('12834', UNUSUAL_POWDERSLED_CANNON_ID, 'Unusual Powdersled Rookery Cannon — Frostbloom', 'Powdersled Rookery Cannon', 'techies', 'weapon')
 
   for (const hero of Object.values(heroes)) {
     hero.slots.sort((a, b) => {
