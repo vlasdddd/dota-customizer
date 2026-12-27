@@ -5,6 +5,7 @@ import type { Db } from './db'
 import type { PackInstaller } from './pack/installer'
 import { CATEGORY_BY_ID } from '../shared/categories'
 import { resolveModFolder } from './game/detect'
+import { validateDraft } from './pack/config-validation'
 import type {
   AppSettings,
   Bootstrap,
@@ -12,8 +13,6 @@ import type {
   DotaApi,
   FavoriteKind,
   ModFolderChoice,
-  PackConfigDraft,
-  PackSelection,
   WindowAction
 } from '../shared/types'
 
@@ -29,36 +28,6 @@ const CATEGORY_IDS = new Set(Object.keys(CATEGORY_BY_ID))
 function asString(value: unknown, name: string): string {
   if (typeof value !== 'string' || value.length === 0) throw new Error(`Некорректный аргумент: ${name}`)
   return value
-}
-
-function validateDraft(raw: unknown): PackConfigDraft {
-  if (!raw || typeof raw !== 'object') throw new Error('Некорректная конфигурация')
-  const draft = raw as Partial<PackConfigDraft>
-  if (typeof draft.category !== 'string' || !CATEGORY_IDS.has(draft.category)) throw new Error('Неизвестная категория конфигурации')
-  if (typeof draft.targetId !== 'string' || !/^[a-z0-9_]+$/i.test(draft.targetId)) throw new Error('Некорректный идентификатор объекта')
-  if (typeof draft.title !== 'string' || !draft.title.trim()) throw new Error('Не указано название конфигурации')
-  if (!Array.isArray(draft.selections) || draft.selections.length === 0) throw new Error('Конфигурация не содержит выбранных предметов')
-  if (draft.selections.length > 64) throw new Error('Слишком много выбранных предметов')
-  const selections: PackSelection[] = draft.selections.map((rawSel) => {
-    const s = rawSel as Partial<PackSelection>
-    if (!s || typeof s.itemId !== 'string' || !/^[0-9]+$/.test(s.itemId)) throw new Error('Некорректный идентификатор предмета')
-    return {
-      slot: typeof s.slot === 'string' ? s.slot : undefined,
-      slotLabel: typeof s.slotLabel === 'string' ? s.slotLabel : undefined,
-      itemId: s.itemId,
-      itemName: typeof s.itemName === 'string' ? s.itemName : `Item ${s.itemId}`,
-      imageUrl: typeof s.imageUrl === 'string' ? s.imageUrl : '',
-      support: s.support === 'full' || s.support === 'partial' || s.support === 'none' ? s.support : undefined
-    }
-  })
-  return {
-    category: draft.category as CategoryId,
-    targetId: draft.targetId,
-    title: draft.title.trim().slice(0, 120),
-    subtitle: typeof draft.subtitle === 'string' ? draft.subtitle.slice(0, 240) : '',
-    imageUrl: typeof draft.imageUrl === 'string' ? draft.imageUrl : '',
-    selections
-  }
 }
 
 export function registerIpc(ctx: IpcContext): void {
