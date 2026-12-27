@@ -119,6 +119,12 @@
   0% { transform: rotate(-24deg) scaleX(0.92); }
   100% { transform: rotate(28deg) scaleX(-0.66); }
 }
+@keyframes petal-burst {
+  0% { transform: translate(-50%, -50%) translate(0, 0) rotate(0deg) scale(0.3); opacity: 0; }
+  12% { transform: translate(-50%, -50%) translate(var(--mx), var(--my)) rotate(var(--rx)) scale(1.06); opacity: 1; }
+  55% { transform: translate(-50%, -50%) translate(var(--dx), var(--dy)) rotate(var(--r2)) scale(1); opacity: 1; }
+  100% { transform: translate(-50%, -50%) translate(var(--ex), var(--ey)) rotate(var(--er)) scale(0.82); opacity: 0; }
+}
 
 @layer base {
   * {
@@ -279,6 +285,21 @@
     animation: petal-flutter 3.6s ease-in-out infinite alternate;
     transform-origin: 50% 50%;
     will-change: transform;
+  }
+
+  /* Чёрные лепестки, вылетающие при клике по кнопкам и карточкам */
+  .click-petals {
+    pointer-events: none;
+  }
+  .click-petal {
+    position: absolute;
+    display: block;
+    opacity: 0;
+    animation-name: petal-burst;
+    animation-timing-function: cubic-bezier(0.2, 0.72, 0.32, 1);
+    animation-fill-mode: both;
+    will-change: transform, opacity;
+    filter: drop-shadow(0 1px 5px rgba(255, 255, 255, 0.32));
   }
 
   /* Ветви сакуры в интерфейсе */
@@ -540,4 +561,5 @@
   }
   .starfield-star, .shooting-star, .starfield-nebula, .sakura-petal { display: none !important; }
   .sakura-art { animation: none !important; }
+  .click-petals { display: none !important; }
 }

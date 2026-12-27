@@ -82,7 +82,7 @@ async function run() {
     if (msg.type() === 'error' && !/Failed to load resource.*(404|400)/i.test(msg.text())) errors.push(msg.text())
   })
   page.on('pageerror', (err) => errors.push(err.message))
-  const shot = async (name) => { await page.screenshot({ path: path.join(outDir, name) }) }
+  const shot = async (name) => { await page.waitForTimeout(1150); await page.screenshot({ path: path.join(outDir, name) }) }
   const sidebar = () => page.locator('aside').first()
   const nav = (name) => sidebar().locator('nav button').filter({ hasText: name }).first()
   const dialog = () => page.locator('[role="dialog"]')

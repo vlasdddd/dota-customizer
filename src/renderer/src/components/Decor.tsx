@@ -14,12 +14,25 @@ export function StarBurst({ className, style }: { className?: string; style?: CS
   )
 }
 
-/** Отдельный лепесток сакуры. */
-export function PetalGlyph({ className, style }: { className?: string; style?: CSSProperties }): JSX.Element {
+/** Отдельный лепесток сакуры. С outlined — тёмный лепесток со светлым контуром. */
+export function PetalGlyph({ className, style, outlined = false }: { className?: string; style?: CSSProperties; outlined?: boolean }): JSX.Element {
   return (
     <svg viewBox="0 0 24 30" className={className} style={style} fill="none" aria-hidden="true">
-      <path d="M12 28.5 C4.5 23.5 1.5 15 4 7.5 C6 2.5 9.8 2 12 6.2 C14.2 2 18 2.5 20 7.5 C22.5 15 19.5 23.5 12 28.5Z" fill="currentColor" />
-      <path d="M12 24.5 C12.3 19 12.3 14 12 9.5" stroke="#0a0a0c" strokeOpacity="0.24" strokeWidth="1.1" strokeLinecap="round" />
+      <path
+        d="M12 28.5 C4.5 23.5 1.5 15 4 7.5 C6 2.5 9.8 2 12 6.2 C14.2 2 18 2.5 20 7.5 C22.5 15 19.5 23.5 12 28.5Z"
+        fill="currentColor"
+        stroke={outlined ? '#ffffff' : 'none'}
+        strokeOpacity={outlined ? 0.8 : 1}
+        strokeWidth={outlined ? 1.3 : 0}
+        strokeLinejoin="round"
+      />
+      <path
+        d="M12 24.5 C12.3 19 12.3 14 12 9.5"
+        stroke={outlined ? '#ffffff' : '#0a0a0c'}
+        strokeOpacity={outlined ? 0.32 : 0.24}
+        strokeWidth="1.1"
+        strokeLinecap="round"
+      />
     </svg>
   )
 }
@@ -31,24 +44,12 @@ function blossomDots(fill: string): JSX.Element[] {
   })
 }
 
-/** Знак бренда: геометричный пятилепестковый цветок сакуры. */
-export function SakuraMark({ className, style }: { className?: string; style?: CSSProperties }): JSX.Element {
+/** Знак бренда: угловатая двухтоновая «V» в монохромном стиле. */
+export function VMark({ className, style }: { className?: string; style?: CSSProperties }): JSX.Element {
   return (
-    <svg viewBox="-34 -34 68 68" className={className} style={style} fill="none" aria-hidden="true">
-      {PETAL_ANGLES.map((deg) => (
-        <path
-          key={deg}
-          d={PETAL_D}
-          transform={`rotate(${deg}) scale(1.08)`}
-          fill="currentColor"
-          stroke="#070709"
-          strokeWidth="2.1"
-          strokeLinejoin="round"
-        />
-      ))}
-      <circle r="6.4" fill="#070709" />
-      {blossomDots('currentColor')}
-      <circle r="1.4" fill="currentColor" />
+    <svg viewBox="0 0 64 64" className={className} style={style} fill="none" aria-hidden="true">
+      <path d="M11.5 9.5 H22.6 L32 38.4 V56.2 Z" fill="currentColor" />
+      <path d="M32 38.4 L41.4 9.5 H52.5 L32 56.2 Z" fill="currentColor" fillOpacity="0.66" />
     </svg>
   )
 }
@@ -228,83 +229,6 @@ export function SakuraHeroArt({ className }: { className?: string }): JSX.Elemen
         <circle cx="328" cy="28" r="1.1" opacity="0.55" />
         <circle cx="40" cy="44" r="1.2" opacity="0.5" />
         <circle cx="150" cy="28" r="1" opacity="0.45" />
-      </g>
-    </svg>
-  )
-}
-
-/** Вертикальная композиция «луна и ветви сакуры» для боковой панели. */
-export function SakuraSidebarArt({ className }: { className?: string }): JSX.Element {
-  return (
-    <svg viewBox="0 0 180 340" className={className} fill="none" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <defs>
-        <radialGradient id="ss-moon" cx="40%" cy="34%" r="78%">
-          <stop offset="0%" stopColor="#ffffff" />
-          <stop offset="52%" stopColor="#e9e9f0" />
-          <stop offset="100%" stopColor="#b6b6c6" />
-        </radialGradient>
-        <radialGradient id="ss-halo" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.3" />
-          <stop offset="52%" stopColor="#ffffff" stopOpacity="0.09" />
-          <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
-        </radialGradient>
-        <linearGradient id="ss-branch" x1="0" y1="1" x2="1" y2="0">
-          <stop offset="0%" stopColor="#5f5f6d" />
-          <stop offset="50%" stopColor="#aeaeBD" />
-          <stop offset="100%" stopColor="#e9e9f1" />
-        </linearGradient>
-      </defs>
-
-      <circle cx="124" cy="88" r="96" fill="url(#ss-halo)" />
-      <circle cx="124" cy="88" r="46" fill="url(#ss-moon)" opacity="0.94" />
-      <circle cx="124" cy="88" r="52" stroke="#ffffff" strokeOpacity="0.2" strokeDasharray="2 6" />
-      <g fill="#8f8fa2" opacity="0.22">
-        <circle cx="110" cy="73" r="7" />
-        <circle cx="138" cy="101" r="9" />
-        <circle cx="118" cy="109" r="4.5" />
-      </g>
-
-      <g stroke="url(#ss-branch)" strokeLinecap="round" fill="none">
-        <path d="M-8 338 C 24 300 46 278 72 254 C 100 228 118 204 136 166 C 146 144 156 128 184 112" strokeWidth="7" />
-        <path d="M72 254 C 68 220 58 190 48 160 C 42 140 44 120 52 102" strokeWidth="3.6" />
-        <path d="M136 166 C 142 140 148 118 152 96" strokeWidth="2.8" />
-        <path d="M136 166 C 152 178 164 194 184 202" strokeWidth="2.8" />
-        <path d="M98 232 C 112 242 124 250 138 260" strokeWidth="2" />
-      </g>
-      <g stroke="#a7a7b6" strokeLinecap="round" fill="none" opacity="0.9">
-        <path d="M40 286 C 40 270 40 256 36 242" strokeWidth="1.7" />
-        <path d="M52 102 C 62 98 70 92 78 84" strokeWidth="1.7" />
-        <path d="M108 216 C 102 204 96 194 86 186" strokeWidth="1.5" />
-        <path d="M168 192 C 174 204 176 216 176 228" strokeWidth="1.4" />
-      </g>
-
-      <Flower x={48} y={158} size={25} rotate={10} />
-      <Flower x={52} y={104} size={17} rotate={-26} opacity={0.9} fill="#dcdce6" />
-      <Flower x={72} y={254} size={21} rotate={16} />
-      <Flower x={98} y={230} size={15} rotate={-12} opacity={0.88} />
-      <Flower x={136} y={166} size={25} rotate={-8} />
-      <Flower x={152} y={98} size={18} rotate={24} opacity={0.92} />
-      <Flower x={164} y={136} size={13} rotate={-18} opacity={0.82} fill="#e4e4ec" />
-      <Flower x={166} y={196} size={14} rotate={14} />
-      <Flower x={124} y={256} size={13} rotate={34} opacity={0.85} fill="#dcdce6" />
-      <Flower x={30} y={288} size={18} rotate={-14} opacity={0.9} />
-      <Flower x={78} y={84} size={12} rotate={40} opacity={0.78} fill="#e4e4ec" />
-
-      <Bud x={62} y={200} size={4} rotate={-24} />
-      <Bud x={82} y={128} size={3.8} rotate={24} />
-      <Bud x={150} y={78} size={3.8} rotate={10} />
-      <Bud x={174} y={214} size={4} rotate={120} />
-      <Bud x={138} y={274} size={3.8} rotate={30} />
-
-      <DriftingPetal x={98} y={120} size={11} rotate={30} opacity={0.55} />
-      <DriftingPetal x={42} y={226} size={9} rotate={-40} opacity={0.5} />
-      <DriftingPetal x={160} y={52} size={8} rotate={70} opacity={0.5} />
-      <DriftingPetal x={84} y={304} size={10} rotate={15} opacity={0.45} />
-
-      <g fill="#ffffff">
-        <circle cx="36" cy="54" r="1.3" opacity="0.6" />
-        <circle cx="80" cy="32" r="1" opacity="0.45" />
-        <circle cx="164" cy="34" r="1.2" opacity="0.5" />
       </g>
     </svg>
   )

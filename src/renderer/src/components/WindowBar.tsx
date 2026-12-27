@@ -1,16 +1,15 @@
 import { Minus, Square, X } from 'lucide-react'
 import type { JSX } from 'react'
-import { SakuraMark } from './Decor'
+import { VMark } from './Decor'
 
 export function BrandMark({ size = 26 }: { size?: number }): JSX.Element {
   return (
     <div
-      className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-[9px] border border-white/25 bg-[#0b0b0e] text-white [animation:logo-breathe_4.5s_ease-in-out_infinite]"
+      className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-[8px] border border-white/25 bg-[linear-gradient(150deg,#23232c_0%,#0e0e12_52%,#040405_100%)] text-white [animation:logo-breathe_4.5s_ease-in-out_infinite]"
       style={{ width: size, height: size }}
     >
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_30%_18%,rgba(255,255,255,0.22),transparent_58%)]" />
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-white/[0.08] to-transparent" />
-      <SakuraMark className="relative h-[78%] w-[78%] drop-shadow-[0_0_6px_rgba(255,255,255,0.45)]" />
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_30%_16%,rgba(255,255,255,0.22),transparent_58%)]" />
+      <VMark className="relative h-[84%] w-[84%] drop-shadow-[0_0_5px_rgba(255,255,255,0.4)]" />
     </div>
   )
 }

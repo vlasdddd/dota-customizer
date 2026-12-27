@@ -4,6 +4,7 @@ import { WindowBar } from './components/WindowBar'
 import { Sidebar, type NavSection } from './components/Sidebar'
 import { LoadingScreen } from './components/LoadingScreen'
 import { StarfieldScene } from './components/Decor'
+import { ClickPetals } from './components/ClickPetals'
 import { ToastStack, type ToastItem } from './components/ui'
 import { CreateCategories, HeroCatalog } from './pages/CreatePage'
 import { HeroEditor } from './pages/HeroEditor'
@@ -416,6 +417,7 @@ export default function App(): JSX.Element {
         </main>
       </div>
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      <ClickPetals />
     </div>
   )
 }

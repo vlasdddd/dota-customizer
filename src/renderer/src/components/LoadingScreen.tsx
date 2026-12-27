@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
-import { SakuraBlossom, SakuraMark } from './Decor'
+import { SakuraBlossom, VMark } from './Decor'
 
 export function LoadingScreen({
   message,
@@ -24,9 +24,9 @@ export function LoadingScreen({
           <div className="spin-orbit absolute inset-0 rounded-full border border-dashed border-white/15" />
           <div className="spin-orbit-reverse absolute inset-[11px] rounded-full border border-white/10" />
           <div className="absolute inset-[22px] rounded-full bg-white/[0.06] blur-2xl [animation:glow-pulse_3s_ease-in-out_infinite]" />
-          <div className="relative flex h-[78px] w-[78px] items-center justify-center rounded-[24px] border border-white/20 bg-[#0b0b0e] text-white shadow-[0_28px_60px_-20px_rgba(0,0,0,0.95),inset_0_1px_0_rgba(255,255,255,0.14),0_0_40px_-10px_rgba(255,255,255,0.35)]">
+          <div className="relative flex h-[78px] w-[78px] items-center justify-center rounded-[22px] border border-white/25 bg-[linear-gradient(150deg,#262631_0%,#101015_52%,#040405_100%)] text-white shadow-[0_28px_60px_-20px_rgba(0,0,0,0.95),inset_0_1px_0_rgba(255,255,255,0.16),0_0_40px_-10px_rgba(255,255,255,0.35)]">
             <div className={error ? '' : 'animate-pulse-soft'}>
-              <SakuraMark className="h-12 w-12 text-white drop-shadow-[0_0_12px_rgba(255,255,255,0.5)]" />
+              <VMark className="h-14 w-14 drop-shadow-[0_0_12px_rgba(255,255,255,0.5)]" />
             </div>
           </div>
           <SakuraBlossom className="absolute right-1 top-1 h-6 w-6 text-white/90 drop-shadow-[0_0_12px_rgba(255,255,255,0.8)] [animation:float-slow_6s_ease-in-out_infinite]" />
