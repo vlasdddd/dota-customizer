@@ -1,16 +1,22 @@
-﻿import { describe, it, expect } from 'vitest'
+﻿import { describe, it, expect, afterAll } from 'vitest'
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { VpkArchive } from '../src/main/game/vpk'
 import { staticWearableForHost } from '../src/main/game/model-static-wearable'
-import { breakParticleCycles } from '../src/main/pack/installer'
+import { breakParticleCycles, PackInstaller } from '../src/main/pack/installer'
 import { references, resourceBlock, resourceBlocks } from '../src/main/game/resource'
-import { modelBoneNames } from '../src/main/game/model-attachments'
+import { readKv3 } from '../src/main/game/kv3'
+import { modelAttachmentBones, modelBoneNames } from '../src/main/game/model-attachments'
+import { buildCatalog } from '../src/main/catalog/build'
+import { Db } from '../src/main/db'
 
 const STOCK = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\dota 2 beta\\game\\dota\\pak01_dir.vpk'
 
 describe.skipIf(!fs.existsSync(STOCK))('Pudge fixes', () => {
   const archive = new VpkArchive(STOCK)
   const read = (p: string) => archive.read(p)!
+  afterAll(() => archive.close())
 
   it('Golden Ripper hook is rebound to the arm weapon bone instead of the arcana hh_base hook motion', () => {
     const host = read('models/items/pudge/arcana/pudge_arcana_base.vmdl_c')
@@ -42,6 +48,67 @@ describe.skipIf(!fs.existsSync(STOCK))('Pudge fixes', () => {
       expect(refs.some((r) => r.includes('/dc_frozen/'))).toBe(true)
       expect(refs).not.toContain('particles/units/heroes/hero_pudge/pudge_dismember_null.vpcf')
     }
-    archive.close()
   })
+
+  it('Golden Ripper bracer и финальная модель хука не возвращают кости hh_*, а эффект следует за weapon_rt_1', async () => {
+    const host = read('models/items/pudge/arcana/pudge_arcana_base.vmdl_c')
+    const bracer = read('models/items/pudge/harpoon_hook/mesh/harpoon_hook_bracer.vmdl_c')
+    const staticBracer = staticWearableForHost(bracer, host)
+    expect([...modelBoneNames(staticBracer)].some((n) => /^hh_/i.test(n))).toBe(false)
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-pudge-hook-'))
+    let db: Db | null = null
+    let installed: VpkArchive | null = null
+    try {
+      const data = buildCatalog({ archive, gameVersion: 'test', stamp: 'test' })
+      const dataDir = path.join(root, 'data')
+      const installDir = path.join(root, 'dota')
+      const gameDir = path.join(installDir, 'game', 'dota')
+      const modFolder = path.join(installDir, 'game', 'dota_russian')
+      fs.mkdirSync(path.join(gameDir, 'cfg'), { recursive: true })
+      fs.mkdirSync(modFolder, { recursive: true })
+      fs.writeFileSync(path.join(gameDir, 'cfg', 'boot.vcfg'), '"boot"\n{\n\t"UILanguage"\t\t"russian"\n\t"AudioLanguage"\t\t"english"\n}\n')
+      fs.writeFileSync(path.join(gameDir, 'pak01_dir.vpk'), 'x')
+      fs.writeFileSync(path.join(gameDir, 'pak01_000.vpk'), 'x')
+      const info = {
+        found: true, installDir, gameDir, version: 'test', versionDate: 'today', build: '1',
+        indexHash: archive.indexHash, indexEntries: archive.size, audioLanguage: 'english', uiLanguage: 'russian',
+        modFolder: 'dota_russian', modFolderPath: modFolder, modFolderReason: 'test', dotaRunning: false, modFolderFiles: [] as string[]
+      }
+      const catalog = {
+        data, archive, detect: { info, installDir, steam: null }, lastUpdateReport: null,
+        refreshDetection: () => { info.modFolderFiles = []; return { info, installDir, steam: null } },
+        requireData: () => ({ data, archive }), getBootstrap: () => ({}), initialize: async () => {}, closeArchive: () => {}
+      }
+      db = new Db(path.join(dataDir, 'test.db'))
+      const installer = new PackInstaller({ dataDir, db, catalog: catalog as any, emit: () => {}, isDotaRunning: () => false })
+      db.saveConfig({
+        category: 'heroes', targetId: 'pudge', title: 'Pudge', subtitle: '', imageUrl: '',
+        selections: [
+          { slot: 'weapon', itemId: '8038', itemName: "Golden Ripper's Reel", imageUrl: '', support: 'full' },
+          { slot: 'hero_base', itemId: '7756', itemName: 'Feast of Abscession', imageUrl: '', support: 'full' }
+        ]
+      })
+      const report = await installer.install()
+      expect(report.ok, report.error ?? '').toBe(true)
+      installed = new VpkArchive(path.join(modFolder, 'pak30_dir.vpk'))
+      const hook = installed.read('models/heroes/pudge/righthook.vmdl_c')!
+      const hookBones = modelBoneNames(hook)
+      expect(hookBones.has('weapon_rt_1')).toBe(true)
+      expect([...hookBones].some((n) => /^hh_/i.test(n))).toBe(false)
+      expect(modelAttachmentBones(hook).get('attach_harpoon_base')).toEqual(['weapon_rt_1'])
+
+      const snapPath = 'particles/models/items/pudge/harpoon_hook/mesh/harpoon_hook_new.vsnap_c'
+      expect(installed.has(snapPath)).toBe(true)
+      const snapRoot = readKv3(resourceBlock(installed.read(snapPath)!, 'DATA').data).root
+      const names = snapRoot.kind === 'object' ? snapRoot.members.get('string_list') : undefined
+      const snapBones = names?.kind === 'array' ? names.items.map((x) => x.kind === 'string' ? x.value : '') : []
+      expect(snapBones.some((n) => /^hh_/i.test(n))).toBe(false)
+      expect(snapBones.some((n) => n === 'weapon_rt_1')).toBe(true)
+    } finally {
+      installed?.close()
+      db?.close()
+      try { fs.rmSync(root, { recursive: true, force: true }) } catch { /* Windows may hold files briefly */ }
+    }
+  }, 30000)
 })

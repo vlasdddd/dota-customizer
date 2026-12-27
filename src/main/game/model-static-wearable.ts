@@ -530,7 +530,7 @@ function renameBoneInModel(model: Buffer, from: string, to: string): Buffer {
 function rebindPudgeHookForHost(model: Buffer, hostBones: ReadonlySet<string>): Buffer {
   if (!hostBones.has('hh_base') || !hostBones.has('weapon_rt_1')) return model
   const ownBones = modelBoneNames(model)
-  if (!ownBones.has('hh_base') || !ownBones.has('hh_base_bot') || !ownBones.has('hh_pronga_01')) return model
+  if (!ownBones.has('hh_base') || !ownBones.has('hh_pronga_01')) return model
   const withoutHookBase = new Set(hostBones)
   withoutHookBase.delete('hh_base')
   const posed = bakeIdlePose(model, withoutHookBase)

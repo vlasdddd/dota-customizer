@@ -1129,9 +1129,27 @@ export class PackInstaller {
               let donor = archive.read(mergeSource)
               if (!donor) throw new Error(`Не удалось прочитать модель для объединения ${mergeSource}`)
               if (entry.kind === 'model') {
-                // A merged donor (second wearable, or a slot with no stock path) also loses its
-                // own clips: pose its bones absent from the host by its idle first frame.
-                try { donor = bakeIdlePose(donor, modelBoneNames(bytes)) } catch { /* as it is */ }
+                // A merged donor (second wearable, or a slot with no stock path) must become a
+                // static wearable on the same host too. Otherwise its bones/clips come back into
+                // an already baked item (e.g. Pudge's Golden Ripper bracer reintroduced hh_base
+                // and the prongs followed the arcana back-hook instead of the arm).
+                let staticDonor = false
+                if (entry.bakeIdlePose && entry.bakeHostTarget) {
+                  const hostSource = planned.get(entry.bakeHostTarget)?.source ?? entry.bakeHostTarget
+                  const mergeHost = modelBytes(hostSource)
+                  if (mergeHost) {
+                    try {
+                      const converted = staticWearableForHost(donor, mergeHost)
+                      if (converted !== donor && !resourceBlocks(converted).some((b) => b.name === 'AGRP')) {
+                        donor = converted
+                        staticDonor = true
+                      }
+                    } catch { /* fall back to idle-pose baking below */ }
+                  }
+                }
+                if (!staticDonor) {
+                  try { donor = bakeIdlePose(donor, modelBoneNames(bytes)) } catch { /* as it is */ }
+                }
               }
               if (entry.skin > 0) {
                 try { donor = withSkin(donor, entry.skin) ?? donor } catch { /* без набора материалов — как есть */ }
