@@ -37,17 +37,17 @@ function DefaultSlotCard({ slot, selected, onSelect }: { slot: HeroSlot; selecte
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect() } }}
       className={cn(
         'group relative flex cursor-pointer flex-col overflow-hidden rounded-[18px] border bg-ink-875 text-left transition-all duration-250',
-        selected ? 'border-ember-500/55 shadow-[0_0_0_1px_rgba(234,180,90,0.28),0_18px_40px_-22px_rgba(234,180,90,0.55)]' : 'border-white/[0.065] hover:-translate-y-1 hover:border-white/[0.15] hover:bg-ink-850'
+        selected ? 'border-white/55 shadow-[0_0_0_1px_rgba(255,255,255,0.2),0_20px_44px_-24px_rgba(255,255,255,0.35)]' : 'border-white/[0.07] hover:-translate-y-1 hover:border-white/[0.18] hover:bg-ink-850'
       )}
     >
-      <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_50%_35%,#25315c_0%,#111936_58%,#070c18_100%)]">
+      <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_50%_35%,#2a2a32_0%,#17171c_58%,#0a0a0c_100%)]">
         <div className="absolute inset-0 opacity-[0.18] [background-image:linear-gradient(rgba(255,255,255,0.1)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.1)_1px,transparent_1px)] [background-size:24px_24px]" />
         <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.055] text-slate-300 shadow-xl transition-transform duration-300 group-hover:scale-105">
           <SlotIcon name={slot.icon} className="h-6 w-6" />
         </div>
         <div className="absolute left-2.5 top-2.5">
           {selected ? (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-ember-400/50 bg-ember-500/90 px-2 py-1 text-[10.5px] font-extrabold leading-none text-[#171326]">
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/70 bg-white px-2 py-1 text-[10.5px] font-extrabold leading-none text-[#0a0a0c]">
               <Check className="h-3 w-3" strokeWidth={3} /> Стандарт
             </span>
           ) : (
@@ -64,7 +64,7 @@ function DefaultSlotCard({ slot, selected, onSelect }: { slot: HeroSlot; selecte
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); onSelect() }}
-            className={cn('inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[12px] font-extrabold transition-all', selected ? 'bg-white/[0.09] text-white' : 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.12] hover:text-white')}
+            className={cn('inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[12px] font-extrabold transition-all', selected ? 'bg-white text-[#0a0a0c] shadow-[0_8px_20px_-8px_rgba(255,255,255,0.5)]' : 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.14] hover:text-white')}
           >
             <RotateCcw className="h-3.5 w-3.5" /> {selected ? 'Стандарт' : 'Сбросить'}
           </button>
@@ -321,19 +321,19 @@ export function HeroEditor({ heroId, editConfig, preselectSlot, preselectItemId,
                       onClick={() => { setActiveSlotId(slot.id); setQuery(''); setFavOnly(false); setSupportedOnly(false) }}
                       className={cn(
                         'group flex w-full items-center gap-2.5 rounded-[13px] border px-2.5 py-2 text-left transition-all duration-180',
-                        isActive ? 'border-ember-500/35 bg-ember-500/[0.11] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]' : 'border-transparent hover:border-white/[0.06] hover:bg-white/[0.035]'
+                        isActive ? 'border-white/[0.16] bg-white/[0.085] shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]' : 'border-transparent hover:border-white/[0.07] hover:bg-white/[0.04]'
                       )}
                     >
-                      <span className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border transition-colors', isActive ? 'border-ember-500/30 bg-ember-500/15 text-ember-400' : 'border-white/[0.06] bg-white/[0.03] text-slate-400 group-hover:text-slate-200')}>
+                      <span className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border transition-colors', isActive ? 'border-white/25 bg-white/[0.1] text-white' : 'border-white/[0.06] bg-white/[0.03] text-slate-400 group-hover:text-slate-200')}>
                         <SlotIcon name={slot.icon} className="h-[17px] w-[17px]" />
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className={cn('block truncate text-[12.5px] font-bold leading-tight', isActive ? 'text-white' : 'text-slate-300')}>{slot.label}</span>
-                        <span className={cn('mt-0.5 block truncate text-[10.5px] leading-tight', selItem ? 'font-semibold text-ember-300/85' : 'text-slate-600')}>
+                        <span className={cn('mt-0.5 block truncate text-[10.5px] leading-tight', selItem ? 'font-semibold text-white/70' : 'text-slate-600')}>
                           {selItem ? selItem.name : `Стандарт · ${slot.items.length}`}
                         </span>
                       </span>
-                      {selItem && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ember-500 shadow-[0_0_8px_rgba(234,180,90,0.9)]" />}
+                      {selItem && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]" />}
                     </button>
                   )
                 })}
@@ -350,14 +350,14 @@ export function HeroEditor({ heroId, editConfig, preselectSlot, preselectItemId,
                 <>
                   <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
-                      <div className="flex h-11 w-11 items-center justify-center rounded-[13px] border border-ember-500/25 bg-ember-500/10 text-ember-400">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-[13px] border border-white/20 bg-white/[0.07] text-white">
                         <SlotIcon name={activeSlot.icon} className="h-5 w-5" />
                       </div>
                       <div>
                         <div className="flex items-center gap-2">
                           <h2 className="text-[19px] font-extrabold leading-tight tracking-[-0.025em] text-white">{activeSlot.label}</h2>
                           {activeSelectedId && (
-                            <span className="inline-flex items-center gap-1 rounded-md border border-ember-500/25 bg-ember-500/10 px-2 py-0.5 text-[10.5px] font-bold text-ember-300">
+                            <span className="inline-flex items-center gap-1 rounded-md border border-white/20 bg-white/[0.08] px-2 py-0.5 text-[10.5px] font-bold text-white/85">
                               <Check className="h-3 w-3" /> выбран предмет
                             </span>
                           )}
@@ -439,7 +439,7 @@ export function HeroEditor({ heroId, editConfig, preselectSlot, preselectItemId,
       {/* Нижняя панель применения */}
       <div className="relative z-20 flex shrink-0 flex-wrap items-center justify-between gap-4 border-t border-white/[0.065] bg-ink-925/92 px-7 py-4 backdrop-blur-xl xl:px-9">
         <div className="flex min-w-0 items-center gap-3.5">
-          <div className={cn('flex h-11 w-11 shrink-0 items-center justify-center rounded-[13px] border', selectedCount > 0 ? 'border-ember-500/30 bg-ember-500/12 text-ember-400' : 'border-white/[0.06] bg-white/[0.03] text-slate-600')}>
+          <div className={cn('flex h-11 w-11 shrink-0 items-center justify-center rounded-[13px] border', selectedCount > 0 ? 'border-white/30 bg-white/[0.1] text-white' : 'border-white/[0.06] bg-white/[0.03] text-slate-600')}>
             <Sparkles className="h-5 w-5" />
           </div>
           <div className="min-w-0">
@@ -466,7 +466,7 @@ export function HeroEditor({ heroId, editConfig, preselectSlot, preselectItemId,
           >
             <PackagePlus className="h-[18px] w-[18px]" strokeWidth={2.4} />
             Применить
-            {selectedCount > 0 && <span className="ml-1 inline-flex h-6 min-w-6 items-center justify-center rounded-lg bg-black/20 px-1.5 text-[12px] font-black">{selectedCount}</span>}
+            {selectedCount > 0 && <span className="ml-1 inline-flex h-6 min-w-6 items-center justify-center rounded-lg bg-black/15 px-1.5 text-[12px] font-black">{selectedCount}</span>}
           </button>
         </div>
       </div>

@@ -164,7 +164,7 @@ export function SettingsPage({
           <section className="panel p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex items-center gap-3.5">
-                <div className="flex h-11 w-11 items-center justify-center rounded-[14px] border border-ember-500/25 bg-ember-500/10 text-ember-400">
+                <div className="flex h-11 w-11 items-center justify-center rounded-[14px] border border-white/20 bg-white/[0.07] text-white/85">
                   <HardDrive className="h-5 w-5" />
                 </div>
                 <div>
@@ -180,7 +180,7 @@ export function SettingsPage({
             <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_240px]">
               <div className="rounded-xl border border-white/[0.055] bg-black/20 px-3.5 py-3">
                 <div className="text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-slate-600">Папка модов</div>
-                <div className="mt-1 font-mono text-[12px] font-semibold text-ember-300">{game.modFolder || '—'}</div>
+                <div className="mt-1 font-mono text-[12px] font-semibold text-white">{game.modFolder || '—'}</div>
                 <div className="mt-1 break-all font-mono text-[11px] text-slate-500">{game.modFolderPath || '—'}</div>
               </div>
               <div>
@@ -388,7 +388,7 @@ export function SettingsPage({
               Герои, слоты, предметы, названия и изображения берутся из установленной Dota 2. Сторонние сайты и готовые модели не используются.
             </p>
             <div className="mt-3 rounded-xl border border-white/[0.055] bg-black/15 px-3.5 py-3 text-[11.5px] leading-relaxed text-slate-500">
-              Версия приложения <span className="font-bold text-ember-300">0.1.7</span> · Electron · React · TypeScript · SQLite.
+              Версия приложения <span className="font-bold text-white">0.1.7</span> · Electron · React · TypeScript · SQLite.
             </div>
           </section>
         </div>

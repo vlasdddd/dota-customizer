@@ -4,6 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { VpkArchive } from '../src/main/game/vpk'
 import { buildCatalog, UNUSUAL_NORTHERN_BLIGHT_ID, FROSTBLOOM_PARTICLE } from '../src/main/catalog/build'
+import { selectCategoryPreviewItems } from '../src/main/catalog/service'
+import { CATEGORY_DEFS } from '../src/shared/categories'
 import { displacedSequenceNames, numberedAs, withMotionOf } from '../src/main/game/model-sequences'
 import { asModel } from '../src/main/game/model-anim'
 import type { CatalogData } from '../src/main/catalog/types'
@@ -765,6 +767,17 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     const star = data.items['10159']!
     const starSource = star.apply.courierGround!.toLowerCase().replace(/\.vmdl$/, '.vmdl_c')
     expect(numberedAs(archive.read(starSource)!, archive.read('models/props_gameplay/donkey.vmdl_c')!)).not.toBeNull()
+  })
+
+  it('обложки категорий: у каждой не-геройской категории есть до трёх предметов с иконками', () => {
+    for (const category of CATEGORY_DEFS.filter((c) => c.id !== 'heroes')) {
+      const picked = selectCategoryPreviewItems(data, category.id)
+      expect(picked.length, category.id).toBeGreaterThan(0)
+      expect(picked.length, category.id).toBeLessThanOrEqual(3)
+      expect(new Set(picked.map((i) => i.id)).size, category.id).toBe(picked.length)
+      for (const item of picked) expect(item.imageInventory, `${category.id}: ${item.id}`).toBeTruthy()
+    }
+    expect(selectCategoryPreviewItems(data, 'heroes')).toEqual([])
   })
 
 })

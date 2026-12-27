@@ -2,7 +2,8 @@ import type { JSX } from 'react'
 import { CircleAlert, LibraryBig, PackageCheck, PackagePlus, Settings, Star, type LucideIcon } from 'lucide-react'
 import type { GameInfo, InstalledInfo } from '@shared/types'
 import { cn } from '../lib/format'
-import { SakuraSprig } from './Decor'
+import { StarBurst, StarCluster } from './Decor'
+import animeGirl from '../assets/anime-girl.webp'
 
 export type NavSection = 'create' | 'pack' | 'favorites' | 'settings'
 
@@ -29,12 +30,11 @@ export function Sidebar({
   favoritesCount: number
 }): JSX.Element {
   return (
-    <aside className="glass relative z-30 flex w-[228px] shrink-0 flex-col overflow-hidden border-r border-sakura-300/[0.11] px-3 pb-4 pt-5">
-      <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,145,190,0.075),transparent_32%,rgba(143,116,245,0.055)_100%)]" />
-      <div className="pointer-events-none absolute -left-16 top-24 h-48 w-48 rounded-full bg-sakura-500/10 blur-3xl" />
-      <SakuraSprig className="pointer-events-none absolute -right-5 top-14 h-24 w-24 text-sakura-300/40" />
+    <aside className="glass relative z-30 flex w-[230px] shrink-0 flex-col overflow-hidden border-r border-white/[0.07] px-3 pb-4 pt-5">
+      <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.045),transparent_30%,rgba(255,255,255,0.02)_100%)]" />
+      <StarCluster className="pointer-events-none absolute -right-5 top-3 h-28 w-28 text-white/[0.11]" />
 
-      <div className="relative px-3 pb-2 text-[10px] font-extrabold uppercase tracking-[0.2em] text-sakura-200/55">Меню</div>
+      <div className="relative px-3 pb-2 text-[10px] font-extrabold uppercase tracking-[0.22em] text-white/35">Меню</div>
       <nav className="relative flex flex-col gap-1.5">
         {NAV.map((item) => {
           const Icon = item.icon
@@ -46,22 +46,30 @@ export function Sidebar({
               type="button"
               onClick={() => onNavigate(item.id)}
               className={cn(
-                'group relative flex h-11 w-full items-center gap-3 overflow-hidden rounded-[14px] px-3 text-left transition-all duration-200',
+                'group relative flex h-11 w-full items-center gap-3 overflow-hidden rounded-[13px] border px-3 text-left transition-all duration-200',
                 isActive
-                  ? 'bg-gradient-to-r from-sakura-400/[0.22] via-moon-400/[0.09] to-transparent text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_10px_24px_-18px_rgba(244,95,153,0.8)]'
-                  : 'text-slate-400 hover:translate-x-0.5 hover:bg-white/[0.05] hover:text-slate-100'
+                  ? 'border-white/[0.13] bg-gradient-to-r from-white/[0.13] via-white/[0.06] to-transparent text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_12px_26px_-18px_rgba(255,255,255,0.5)]'
+                  : 'border-transparent text-slate-400 hover:translate-x-0.5 hover:border-white/[0.06] hover:bg-white/[0.045] hover:text-white'
               )}
             >
               {isActive && (
                 <>
-                  <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-gradient-to-b from-sakura-200 via-sakura-400 to-moon-400 shadow-[0_0_12px_rgba(255,134,180,0.9)]" />
-                  <span className="pointer-events-none absolute inset-0 bg-[linear-gradient(100deg,transparent,rgba(255,255,255,0.08),transparent)] [background-size:200%_100%] [animation:shimmer_4.5s_linear_infinite]" />
+                  <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-white shadow-[0_0_12px_rgba(255,255,255,0.9)]" />
+                  <span className="pointer-events-none absolute inset-0 bg-[linear-gradient(100deg,transparent,rgba(255,255,255,0.09),transparent)] [background-size:200%_100%] [animation:shimmer_5.5s_linear_infinite]" />
                 </>
               )}
-              <Icon className={cn('relative h-[18px] w-[18px] shrink-0 transition-all duration-200 group-hover:scale-110', isActive ? 'text-sakura-200 drop-shadow-[0_0_8px_rgba(255,134,180,0.55)]' : 'text-slate-500 group-hover:text-sakura-200')} strokeWidth={1.9} />
+              <Icon
+                className={cn('relative h-[18px] w-[18px] shrink-0 transition-all duration-200 group-hover:scale-110', isActive ? 'text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.45)]' : 'text-slate-500 group-hover:text-white')}
+                strokeWidth={1.9}
+              />
               <span className="relative min-w-0 flex-1 truncate text-[13px] font-bold tracking-[-0.01em]">{item.label}</span>
               {badge > 0 && (
-                <span className={cn('relative flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-extrabold', isActive ? 'bg-gradient-to-br from-sakura-200 to-sakura-400 text-[#2a0f24] shadow-[0_0_12px_rgba(244,95,153,0.55)]' : 'bg-white/[0.09] text-slate-300')}>
+                <span
+                  className={cn(
+                    'relative flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-extrabold',
+                    isActive ? 'bg-white text-[#0a0a0c] shadow-[0_0_14px_rgba(255,255,255,0.35)]' : 'bg-white/[0.09] text-slate-300'
+                  )}
+                >
                   {badge}
                 </span>
               )}
@@ -70,8 +78,20 @@ export function Sidebar({
         })}
       </nav>
 
-      <div className="relative mt-auto px-2.5">
-        <div className="hairline mb-3.5" />
+      <div className="relative mx-1 mt-4 min-h-[96px] flex-1 overflow-hidden rounded-[18px] border border-white/[0.07] bg-[#09090b]">
+        <img src={animeGirl} alt="" draggable={false} className="anime-art absolute inset-0 h-full w-full object-cover object-[50%_16%] opacity-90" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#070709] via-[#070709]/10 to-[#070709]/35" />
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-[#070709]/70 to-transparent" />
+        <div className="absolute inset-x-0 bottom-0 p-3">
+          <div className="flex items-center gap-1.5 text-[9.5px] font-extrabold uppercase tracking-[0.22em] text-white/80">
+            <StarBurst className="h-3 w-3 text-white" /> Starfall
+          </div>
+          <div className="mt-0.5 text-[10px] font-medium text-white/40">Ночная коллекция</div>
+        </div>
+      </div>
+
+      <div className="relative mt-3.5 px-2.5">
+        <div className="hairline mb-3" />
         {game.found ? (
           <div className="rounded-2xl border border-white/[0.07] bg-white/[0.035] p-3 text-[11px] shadow-[inset_0_1px_0_rgba(255,255,255,0.045)]">
             <div className="flex items-center justify-between gap-2">
@@ -84,7 +104,7 @@ export function Sidebar({
               </span>
               <span className="truncate text-slate-500">сборка {game.version || '—'}</span>
             </div>
-            <div className={cn('mt-2 flex items-center gap-1.5 border-t border-white/[0.055] pt-2', installed ? 'font-semibold text-mint-400/90' : 'text-slate-500')}>
+            <div className={cn('mt-2 flex items-center gap-1.5 border-t border-white/[0.06] pt-2', installed ? 'font-semibold text-mint-400/90' : 'text-slate-500')}>
               {installed ? <PackageCheck className="h-3.5 w-3.5 shrink-0" /> : <CircleAlert className="h-3.5 w-3.5 shrink-0" />}
               <span className="truncate">{installed ? `Пак в игре · ${installed.pakName}` : 'Оригиналы не изменены'}</span>
             </div>
@@ -95,11 +115,6 @@ export function Sidebar({
             <span>Dota 2 не найдена. Укажите папку игры в настройках.</span>
           </div>
         )}
-        <div className="mt-3 flex items-center justify-center gap-1.5 text-[9.5px] font-bold uppercase tracking-[0.18em] text-sakura-200/35">
-          <span className="h-px w-5 bg-gradient-to-r from-transparent to-sakura-300/30" />
-          Sakura Night
-          <span className="h-px w-5 bg-gradient-to-l from-transparent to-sakura-300/30" />
-        </div>
       </div>
     </aside>
   )

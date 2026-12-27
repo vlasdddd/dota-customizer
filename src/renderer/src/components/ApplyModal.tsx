@@ -61,7 +61,7 @@ export function ApplyModal({
             <div key={row.key} className={cn('flex items-center gap-3.5 px-3.5 py-3', index > 0 && 'border-t border-white/[0.055]')}>
               <GameImage src={row.imageUrl} alt={row.name} className="h-[46px] w-[46px] shrink-0 rounded-[11px] border border-white/[0.07] bg-ink-800" imgClassName="object-cover" fallback={<Check className="h-4 w-4 text-slate-600" />} />
               <div className="min-w-0 flex-1">
-                {row.label && <div className="text-[10.5px] font-extrabold uppercase tracking-[0.13em] text-ember-400/85">{row.label}</div>}
+                {row.label && <div className="text-[10.5px] font-extrabold uppercase tracking-[0.13em] text-white/65">{row.label}</div>}
                 <div className="mt-0.5 truncate text-[13.5px] font-bold text-slate-100">{row.name}</div>
               </div>
               <SupportBadge level={row.support} className="shrink-0" />

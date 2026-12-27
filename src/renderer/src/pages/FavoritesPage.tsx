@@ -43,14 +43,14 @@ export function FavoritesPage({
           <button
             type="button"
             onClick={() => setTab('items')}
-            className={cn('inline-flex h-9 items-center gap-2 rounded-xl px-4 text-[12.5px] font-bold transition-all', tab === 'items' ? 'bg-ember-500 text-[#171326] shadow-[0_8px_20px_-10px_rgba(234,180,90,0.8)]' : 'text-slate-400 hover:bg-white/[0.055] hover:text-white')}
+            className={cn('inline-flex h-9 items-center gap-2 rounded-xl px-4 text-[12.5px] font-bold transition-all', tab === 'items' ? 'bg-white text-[#0a0a0c] shadow-[0_8px_20px_-10px_rgba(255,255,255,0.45)]' : 'text-slate-400 hover:bg-white/[0.055] hover:text-white')}
           >
             <Star className="h-4 w-4" /> Предметы <span className={cn('rounded-md px-1.5 py-0.5 text-[10.5px]', tab === 'items' ? 'bg-black/15' : 'bg-white/[0.06]')}>{items.length}</span>
           </button>
           <button
             type="button"
             onClick={() => setTab('heroes')}
-            className={cn('inline-flex h-9 items-center gap-2 rounded-xl px-4 text-[12.5px] font-bold transition-all', tab === 'heroes' ? 'bg-ember-500 text-[#171326] shadow-[0_8px_20px_-10px_rgba(234,180,90,0.8)]' : 'text-slate-400 hover:bg-white/[0.055] hover:text-white')}
+            className={cn('inline-flex h-9 items-center gap-2 rounded-xl px-4 text-[12.5px] font-bold transition-all', tab === 'heroes' ? 'bg-white text-[#0a0a0c] shadow-[0_8px_20px_-10px_rgba(255,255,255,0.45)]' : 'text-slate-400 hover:bg-white/[0.055] hover:text-white')}
           >
             <Heart className="h-4 w-4" /> Герои <span className={cn('rounded-md px-1.5 py-0.5 text-[10.5px]', tab === 'heroes' ? 'bg-black/15' : 'bg-white/[0.06]')}>{heroes.length}</span>
           </button>

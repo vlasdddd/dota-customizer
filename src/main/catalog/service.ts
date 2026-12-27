@@ -40,6 +40,29 @@ interface CacheEnvelope {
   data: CatalogData
 }
 
+/** До трёх самых статусных предметов категории с готовыми иконками — для обложки раздела. */
+export function selectCategoryPreviewItems(data: CatalogData, categoryId: CategoryId): CatalogItem[] {
+  if (categoryId === 'heroes') return []
+  const ids = data.categories[categoryId]?.itemIds ?? []
+  const weight: Record<string, number> = {
+    immortal: 10, arcana: 9, ancient: 8, legendary: 7, mythical: 6, rare: 5,
+    unusual: 5, seasonal: 4, uncommon: 3, common: 2, standard: 2, base: 1, valentine: 4
+  }
+  const withImage = ids
+    .map((id) => data.items[id])
+    .filter((item): item is CatalogItem => Boolean(item?.imageInventory))
+  const ordered = [...withImage].sort((a, b) =>
+    (weight[b.rarity] ?? 0) - (weight[a.rarity] ?? 0) || a.name.localeCompare(b.name, 'ru'))
+  const picked = ordered.slice(0, 3)
+  if (picked.length < 3) {
+    for (const item of withImage) {
+      if (picked.length >= 3) break
+      if (!picked.includes(item)) picked.push(item)
+    }
+  }
+  return picked
+}
+
 export class CatalogService {
   readonly dataDir: string
   readonly db: Db
@@ -237,25 +260,8 @@ export class CatalogService {
 
   /** Обложки для карточки категории: до трёх самых статусных предметов с иконками. */
   private categoryPreviews(categoryId: CategoryId): string[] {
-    if (!this.data || categoryId === 'heroes') return []
-    const ids = this.data.categories[categoryId]?.itemIds ?? []
-    const weight: Record<string, number> = {
-      immortal: 10, arcana: 9, ancient: 8, legendary: 7, mythical: 6, rare: 5,
-      unusual: 5, seasonal: 4, uncommon: 3, common: 2, standard: 2, base: 1, valentine: 4
-    }
-    const withImage = ids
-      .map((id) => this.data!.items[id])
-      .filter((item): item is CatalogItem => Boolean(item?.imageInventory))
-    const ordered = [...withImage].sort((a, b) =>
-      (weight[b.rarity] ?? 0) - (weight[a.rarity] ?? 0) || a.name.localeCompare(b.name, 'ru'))
-    const picked = ordered.slice(0, 3)
-    if (picked.length < 3) {
-      for (const item of withImage) {
-        if (picked.length >= 3) break
-        if (!picked.includes(item)) picked.push(item)
-      }
-    }
-    return picked.map((item) => itemImageUrl(item.id))
+    if (!this.data) return []
+    return selectCategoryPreviewItems(this.data, categoryId).map((item) => itemImageUrl(item.id))
   }
 
   private categoryMeta(categoryId: CategoryId): CategoryMeta {

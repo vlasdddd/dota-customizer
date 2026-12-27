@@ -221,7 +221,7 @@ export function PackPage({
 
               {filtered.length === 0 ? (
                 <div className="panel px-6 py-10 text-center text-[13px] text-slate-500">
-                  По выбранному фильтру конфигураций нет. <button type="button" onClick={() => { setFilter('all'); setQuery('') }} className="font-bold text-ember-400 hover:text-ember-300">Показать все</button>
+                  По выбранному фильтру конфигураций нет. <button type="button" onClick={() => { setFilter('all'); setQuery('') }} className="font-bold text-white/80 hover:text-white">Показать все</button>
                 </div>
               ) : (
                 <div className="flex flex-col gap-2.5">
@@ -309,7 +309,7 @@ export function PackPage({
       {configs.length > 0 && (
         <div className="relative z-20 flex shrink-0 flex-wrap items-center justify-between gap-4 border-t border-white/[0.065] bg-ink-925/92 px-7 py-4 backdrop-blur-xl xl:px-9">
           <div className="flex min-w-0 items-center gap-3.5">
-            <div className={cn('flex h-11 w-11 shrink-0 items-center justify-center rounded-[13px] border', installed ? 'border-mint-400/25 bg-mint-400/10 text-mint-400' : 'border-ember-500/25 bg-ember-500/10 text-ember-400')}>
+            <div className={cn('flex h-11 w-11 shrink-0 items-center justify-center rounded-[13px] border', installed ? 'border-mint-400/25 bg-mint-400/10 text-mint-400' : 'border-white/20 bg-white/[0.07] text-white/85')}>
               {installed ? <PackageCheck className="h-5 w-5" /> : <PackageOpen className="h-5 w-5" />}
             </div>
             <div className="min-w-0">

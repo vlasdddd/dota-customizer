@@ -3,7 +3,7 @@ import type { AppSettings, Bootstrap, CategoryId, CleanupReport, FavoritesPayloa
 import { WindowBar } from './components/WindowBar'
 import { Sidebar, type NavSection } from './components/Sidebar'
 import { LoadingScreen } from './components/LoadingScreen'
-import { SakuraScene } from './components/Decor'
+import { StarfieldScene } from './components/Decor'
 import { ToastStack, type ToastItem } from './components/ui'
 import { CreateCategories, HeroCatalog } from './pages/CreatePage'
 import { HeroEditor } from './pages/HeroEditor'
@@ -265,7 +265,7 @@ export default function App(): JSX.Element {
   if (loading || fatal) {
     return (
       <div className="app-backdrop flex h-screen w-screen flex-col overflow-hidden">
-        <SakuraScene compact />
+        <StarfieldScene compact />
         <WindowBar />
         <div className="relative z-10 min-h-0 flex-1">
           <LoadingScreen message={sync.message} percent={sync.percent} error={fatal} onRetry={() => setRetryNonce((n) => n + 1)} />
@@ -399,7 +399,7 @@ export default function App(): JSX.Element {
 
   return (
     <div className="app-backdrop flex h-screen w-screen flex-col overflow-hidden">
-      <SakuraScene />
+      <StarfieldScene />
       <WindowBar />
       <div className="relative z-10 flex min-h-0 flex-1">
         <Sidebar

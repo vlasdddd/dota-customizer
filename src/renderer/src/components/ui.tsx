@@ -80,7 +80,7 @@ export function SupportBadge({ level, short = true, className }: { level: Suppor
 export function Pill({ children, tone = 'default', className }: { children: ReactNode; tone?: 'default' | 'ember' | 'mint' | 'danger' | 'sky' | 'violet'; className?: string }): React.JSX.Element {
   const tones: Record<string, string> = {
     default: 'bg-white/[0.055] text-slate-300 border-white/[0.07]',
-    ember: 'bg-ember-500/12 text-ember-300 border-ember-500/25',
+    ember: 'bg-white/[0.1] text-white border-white/20',
     mint: 'bg-mint-400/10 text-mint-400 border-mint-400/25',
     danger: 'bg-rose-450/10 text-rose-450 border-rose-450/25',
     sky: 'bg-sky-450/10 text-sky-450 border-sky-450/25',
@@ -102,12 +102,12 @@ export function FavoriteButton({ active, onClick, className, size = 'md' }: { ac
         'inline-flex items-center justify-center rounded-xl border backdrop-blur-md transition-all duration-200 active:scale-90',
         size === 'md' ? 'h-9 w-9' : 'h-8 w-8',
         active
-          ? 'border-sakura-300/55 bg-sakura-400/25 text-ember-300 shadow-[0_4px_20px_-6px_rgba(244,95,153,0.65)]'
-          : 'border-white/10 bg-black/35 text-slate-300 hover:border-sakura-200/35 hover:bg-black/55 hover:text-white',
+          ? 'border-white/55 bg-white/[0.18] text-white shadow-[0_4px_20px_-6px_rgba(255,255,255,0.5)]'
+          : 'border-white/10 bg-black/35 text-slate-300 hover:border-white/35 hover:bg-black/55 hover:text-white',
         className
       )}
     >
-      <Star className={cn(size === 'md' ? 'h-[17px] w-[17px]' : 'h-4 w-4', active && 'fill-amber-300')} strokeWidth={1.9} />
+      <Star className={cn(size === 'md' ? 'h-[17px] w-[17px]' : 'h-4 w-4', active && 'fill-white')} strokeWidth={1.9} />
     </button>
   )
 }
@@ -146,10 +146,10 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
-        className={cn('glass-strong animate-scale-in relative w-full overflow-hidden rounded-[28px] border border-sakura-200/[0.16] shadow-[0_46px_120px_-24px_rgba(0,0,0,0.95),0_0_60px_-30px_rgba(244,95,153,0.55),inset_0_1px_0_rgba(255,255,255,0.08)]', width)}
+        className={cn('glass-strong animate-scale-in relative w-full overflow-hidden rounded-[28px] border border-white/[0.12] shadow-[0_46px_120px_-24px_rgba(0,0,0,0.95),0_0_70px_-34px_rgba(255,255,255,0.35),inset_0_1px_0_rgba(255,255,255,0.08)]', width)}
       >
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-[radial-gradient(620px_150px_at_50%_0%,rgba(255,134,180,0.2),transparent_70%)]" />
-        <div className="pointer-events-none absolute -right-16 -top-20 h-52 w-52 rounded-full bg-moon-400/15 blur-3xl" />
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-[radial-gradient(620px_150px_at_50%_0%,rgba(255,255,255,0.11),transparent_70%)]" />
+        <div className="pointer-events-none absolute -right-16 -top-20 h-52 w-52 rounded-full bg-white/[0.05] blur-3xl" />
         <div className="relative">{children}</div>
       </div>
     </div>,
@@ -185,7 +185,7 @@ export function ToastStack({ toasts, onDismiss }: { toasts: ToastItem[]; onDismi
         return (
           <div
             key={toast.id}
-            className="glass-strong animate-toast-in pointer-events-auto flex items-start gap-3 rounded-2xl border border-sakura-200/[0.14] p-4 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.9),0_0_30px_-18px_rgba(244,95,153,0.45)]"
+            className="glass-strong animate-toast-in pointer-events-auto flex items-start gap-3 rounded-2xl border border-white/[0.11] p-4 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.9),0_0_36px_-20px_rgba(255,255,255,0.3)]"
           >
             <Icon className={cn('mt-0.5 h-5 w-5 shrink-0', color)} strokeWidth={2} />
             <div className="min-w-0 flex-1">
@@ -195,7 +195,7 @@ export function ToastStack({ toasts, onDismiss }: { toasts: ToastItem[]; onDismi
                 <button
                   type="button"
                   onClick={() => { toast.onAction?.(); onDismiss(toast.id) }}
-                  className="mt-2 text-xs font-bold text-ember-400 transition-colors hover:text-ember-300"
+                  className="mt-2 text-xs font-bold text-white/80 transition-colors hover:text-white"
                 >
                   {toast.actionLabel} →
                 </button>
@@ -214,7 +214,7 @@ export function ToastStack({ toasts, onDismiss }: { toasts: ToastItem[]; onDismi
 /* ---------- Прочее ---------- */
 
 export function Spinner({ className }: { className?: string }): React.JSX.Element {
-  return <Loader2 className={cn('h-5 w-5 animate-spin text-sakura-300', className)} strokeWidth={2.2} />
+  return <Loader2 className={cn('h-5 w-5 animate-spin text-white/80', className)} strokeWidth={2.2} />
 }
 
 export function EmptyState({
@@ -230,8 +230,8 @@ export function EmptyState({
 }): React.JSX.Element {
   return (
     <div className="panel flex min-h-[380px] flex-col items-center justify-center px-8 py-14 text-center">
-      <div className="relative mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-sakura-300/20 bg-sakura-400/[0.07] text-sakura-300">
-        <div className="absolute inset-0 rounded-2xl bg-sakura-500/15 blur-xl" />
+      <div className="relative mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-white/[0.12] bg-white/[0.05] text-white/85">
+        <div className="absolute inset-0 rounded-2xl bg-white/[0.08] blur-xl" />
         <span className="relative">{icon}</span>
       </div>
       <h3 className="text-lg font-extrabold tracking-tight text-white">{title}</h3>

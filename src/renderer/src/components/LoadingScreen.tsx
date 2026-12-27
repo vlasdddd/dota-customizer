@@ -1,7 +1,6 @@
 import type { JSX } from 'react'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
-import { BrandMark } from './WindowBar'
-import { SakuraBlossom } from './Decor'
+import { BrandGlyph, StarBurst } from './Decor'
 
 export function LoadingScreen({
   message,
@@ -17,31 +16,29 @@ export function LoadingScreen({
   return (
     <div className="relative flex h-full w-full items-center justify-center overflow-hidden">
       <div className="pointer-events-none absolute inset-0">
-        <div className="absolute left-1/2 top-1/2 h-[660px] w-[660px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(244,95,153,0.2),transparent_62%)] blur-2xl" />
-        <div className="absolute left-1/2 top-1/2 h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(183,156,255,0.2),transparent_65%)] blur-2xl" />
-        <div className="absolute inset-0 opacity-[0.32] [background-image:linear-gradient(rgba(255,214,232,0.05)_1px,transparent_1px),linear-gradient(90deg,rgba(255,214,232,0.05)_1px,transparent_1px)] [background-size:56px_56px] [mask-image:radial-gradient(circle_at_center,black,transparent_72%)]" />
+        <div className="absolute left-1/2 top-1/2 h-[640px] w-[640px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.09),transparent_62%)] blur-2xl" />
+        <div className="absolute inset-0 opacity-[0.22] [background-image:linear-gradient(rgba(255,255,255,0.06)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.06)_1px,transparent_1px)] [background-size:56px_56px] [mask-image:radial-gradient(circle_at_center,black,transparent_70%)]" />
       </div>
       <div className="relative w-[460px] max-w-[86vw] text-center">
-        <div className="relative mx-auto mb-7 flex h-[108px] w-[108px] items-center justify-center">
-          <div className="spin-orbit absolute inset-0 rounded-full border border-dashed border-sakura-200/30" />
-          <div className="spin-orbit-reverse absolute inset-[9px] rounded-full border border-moon-300/25" />
-          <div className="absolute inset-0 rounded-full bg-sakura-500/15 blur-2xl [animation:glow-pulse_3s_ease-in-out_infinite]" />
-          <div className="glass-strong relative flex h-[76px] w-[76px] items-center justify-center rounded-[24px] border border-sakura-200/20 shadow-[0_28px_60px_-20px_rgba(0,0,0,0.95),inset_0_1px_0_rgba(255,255,255,0.12)]">
+        <div className="relative mx-auto mb-8 flex h-[124px] w-[124px] items-center justify-center">
+          <div className="spin-orbit absolute inset-0 rounded-full border border-dashed border-white/15" />
+          <div className="spin-orbit-reverse absolute inset-[11px] rounded-full border border-white/10" />
+          <div className="absolute inset-[22px] rounded-full bg-white/[0.06] blur-2xl [animation:glow-pulse_3s_ease-in-out_infinite]" />
+          <div className="relative flex h-[78px] w-[78px] items-center justify-center rounded-[24px] border border-white/20 bg-[#0b0b0e] text-white shadow-[0_28px_60px_-20px_rgba(0,0,0,0.95),inset_0_1px_0_rgba(255,255,255,0.14),0_0_40px_-10px_rgba(255,255,255,0.35)]">
             <div className={error ? '' : 'animate-pulse-soft'}>
-              <BrandMark size={42} />
+              <BrandGlyph className="h-11 w-11 drop-shadow-[0_0_12px_rgba(255,255,255,0.5)]" />
             </div>
           </div>
-          <SakuraBlossom className="absolute -right-1 -top-1 h-6 w-6 text-sakura-200 drop-shadow-[0_0_12px_rgba(255,134,180,0.8)] [animation:float-slow_6s_ease-in-out_infinite]" />
+          <StarBurst className="absolute right-1 top-1 h-5 w-5 text-white/90 drop-shadow-[0_0_12px_rgba(255,255,255,0.8)] [animation:float-slow_6s_ease-in-out_infinite]" />
+          <StarBurst className="absolute bottom-2 left-2 h-3 w-3 text-white/50 [animation:soft-pulse_3.4s_ease-in-out_infinite]" />
         </div>
-        <div className="eyebrow mb-2 flex items-center justify-center gap-2">
-          <span className="h-px w-6 bg-gradient-to-r from-transparent to-sakura-300/50" />
-          Dota Customizer
-          <span className="h-px w-6 bg-gradient-to-l from-transparent to-sakura-300/50" />
-        </div>
-        <h1 className="text-[26px] font-extrabold leading-tight tracking-[-0.03em] text-white">
+
+        <div className="mb-3 text-[10.5px] font-extrabold uppercase tracking-[0.34em] text-white/40">Dota 2 · Customizer</div>
+        <h1 className="wordmark text-[30px] leading-none tracking-[0.2em] sm:text-[34px]">Dota Customizer</h1>
+        <p className="mx-auto mt-4 text-[13.5px] font-semibold text-slate-300">
           {error ? 'Не удалось запустить приложение' : 'Анализируем ресурсы Dota 2'}
-        </h1>
-        <p className="mx-auto mt-2.5 min-h-[42px] max-w-sm text-[13.5px] leading-relaxed text-slate-400">
+        </p>
+        <p className="mx-auto mt-1.5 min-h-[42px] max-w-sm text-[13px] leading-relaxed text-slate-500">
           {error || message || 'Проверяем установленную игру и читаем игровые архивы…'}
         </p>
 
@@ -50,18 +47,18 @@ export function LoadingScreen({
             <RefreshCw className="h-4 w-4" /> Повторить запуск
           </button>
         ) : (
-          <div className="mx-auto mt-8 w-full max-w-[340px]">
-            <div className="relative h-1.5 overflow-hidden rounded-full border border-white/[0.06] bg-ink-850/80">
+          <div className="mx-auto mt-7 w-full max-w-[340px]">
+            <div className="relative h-1 overflow-hidden rounded-full bg-white/[0.08]">
               <div
-                className="relative h-full rounded-full bg-gradient-to-r from-sakura-500 via-sakura-300 to-ember-300 shadow-[0_0_18px_rgba(244,95,153,0.65)] transition-[width] duration-500 ease-out"
+                className="relative h-full rounded-full bg-gradient-to-r from-white/60 via-white to-white shadow-[0_0_18px_rgba(255,255,255,0.7)] transition-[width] duration-500 ease-out"
                 style={{ width: `${Math.max(6, Math.min(100, percent))}%` }}
               >
-                <div className="absolute inset-0 animate-pulse rounded-full bg-white/25" />
+                <div className="absolute inset-0 animate-pulse rounded-full bg-white/40" />
               </div>
             </div>
             <div className="mt-3 flex items-center justify-between text-[11.5px] font-semibold text-slate-500">
               <span>Первый запуск: собираем каталог Dota 2</span>
-              <span className="tabular-nums text-slate-300">{Math.round(percent)}%</span>
+              <span className="tabular-nums text-slate-200">{Math.round(percent)}%</span>
             </div>
           </div>
         )}
