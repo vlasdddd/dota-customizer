@@ -43,8 +43,10 @@ export class AssetService {
       ]
     }
     if (host === 'item' && parts.length >= 1) {
-      const itemId = parts[0].replace(/[^0-9]/g, '')
-      const item = this.catalog.data?.items[itemId]
+      const rawId = parts[0]
+      const itemId = rawId.replace(/[^0-9]/g, '')
+      const catalog = this.catalog.data?.items
+      const item = catalog?.[rawId] ?? catalog?.[itemId]
       const inv = item?.imageInventory
       if (!inv) return []
       const clean = inv.replace(/^\/+/, '').replace(/\.(png|vtex)$/i, '')

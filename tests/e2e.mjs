@@ -89,7 +89,7 @@ async function run() {
   const card = (name) => page.locator(`[role="button"][aria-label^="${name}"]`).first()
   const itemCard = (id) => page.locator(`[role="button"][data-item-id="${id}"]`).first()
   const slotButton = (name) => page.locator('aside.panel button').filter({ hasText: name }).first()
-  const RARITY_RANK = { immortal: 100, arcana: 95, exalted: 90, legendary: 65, genuine: 60, ancient: 58, collector: 56, seasonal: 55, mythical: 50, rare: 40, uncommon: 25, common: 20 }
+  const RARITY_RANK = { immortal: 100, arcana: 95, exalted: 90, legendary: 65, genuine: 60, ancient: 58, collector: 56, seasonal: 55, mythical: 50, rare: 40, unusual: 35, uncommon: 25, common: 20 }
   const mainScroller = () => page.locator('main .scroll-thin').first()
   const cardRarities = async () => page.locator('[role="button"][data-rarity]').evaluateAll((els) => els.map((e) => e.getAttribute('data-rarity')))
   const assertSortedByRarity = (rarities, label) => {
@@ -248,6 +248,8 @@ async function run() {
     await slotButton('Голова').click()
     await page.waitForSelector('[role="button"][aria-label^="Hood of Endless Intellect"]')
     await card('Hood of Endless Intellect').click()
+    await page.getByLabel('Поиск по предметам слота').fill('Stylish Wizard')
+    await page.waitForSelector('[role="button"][aria-label^="Stylish Wizard\'s Topnot"]')
     await card('Stylish Wizard\'s Topnot').click()
     await page.getByRole('button', { name: /^Применить/ }).click()
     await dialog().waitFor()

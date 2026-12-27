@@ -138,7 +138,7 @@ export const RARITY_LABELS: Record<string, string> = {
   arcana: 'Arcana',
   ancient: 'Ancient',
   seasonal: 'Сезонный',
-  unusual: 'Необычный',
+  unusual: 'Unusual',
   collector: 'Коллекционный',
   standard: 'Стандартный',
   base: 'Базовый',
@@ -161,7 +161,8 @@ export const RARITY_COLORS: Record<string, string> = {
   immortal: '#ffcf5c',
   arcana: '#ff8a3d',
   ancient: '#ff6b6b',
-  seasonal: '#f472b6'
+  seasonal: '#f472b6',
+  unusual: '#b06cff'
 }
 
 export function heroImageUrl(heroId: string): string {

@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { VpkArchive } from '../src/main/game/vpk'
-import { buildCatalog } from '../src/main/catalog/build'
+import { buildCatalog, UNUSUAL_NORTHERN_BLIGHT_ID, FROSTBLOOM_PARTICLE } from '../src/main/catalog/build'
 import { displacedSequenceNames, numberedAs, withMotionOf } from '../src/main/game/model-sequences'
 import { asModel } from '../src/main/game/model-anim'
 import type { CatalogData } from '../src/main/catalog/types'
@@ -207,6 +207,33 @@ describe.skipIf(!fs.existsSync(STOCK))('каталог: все части гер
     expect(shoulder?.source).toBe('models/items/invoker/immortal_armor/immortal_armor.vmdl_c')
     expect(shoulder?.stripCloth).toBe(true)
     expect(shoulder?.injectParticles).toContain('particles/econ/items/invoker/immortal_armor/invoker_armor_ambient.vpcf')
+  })
+
+  it('Unusual Northern Blight Style — Frostbloom: голова Invoker с ambient-частицей самоцвета 826', () => {
+    const item = data.items[UNUSUAL_NORTHERN_BLIGHT_ID]
+    expect(item).toBeDefined()
+    expect(item.name).toBe('Unusual Northern Blight Style — Frostbloom')
+    expect(item.slot).toBe('head')
+    expect(item.heroIds).toEqual(['invoker'])
+    expect(item.rarity).toBe('unusual')
+    expect(item.apply.model).toBe('models/items/invoker/frostivus2018_invoker_keeper_of_magic_head/frostivus2018_invoker_keeper_of_magic_head.vmdl')
+    expect(item.apply.particleCreate).toEqual([{ path: FROSTBLOOM_PARTICLE, asset: '' }])
+    expect(data.heroes.invoker.slots.find((s) => s.id === 'head')?.itemIds).toContain(UNUSUAL_NORTHERN_BLIGHT_ID)
+    // Обычная голова остаётся отдельной карточкой и не получает эффект самоцвета.
+    const plain = data.items['12762']
+    expect(plain.name).toBe('Northern Blight Style')
+    expect(plain.apply.particleCreate).toEqual([])
+
+    const plan = planPack([heroConfig('invoker', 'Invoker', 'head', UNUSUAL_NORTHERN_BLIGHT_ID, item.name)], data, archive)
+    expect(plan.errors).toEqual([])
+    expect(plan.plans[0].status).toBe('ready')
+    const head = plan.files.find((f) => f.target === 'models/heroes/invoker/invoker_hair.vmdl_c')
+    expect(head?.source).toBe('models/items/invoker/frostivus2018_invoker_keeper_of_magic_head/frostivus2018_invoker_keeper_of_magic_head.vmdl_c')
+    expect(head?.injectParticles).toEqual([FROSTBLOOM_PARTICLE])
+
+    const plainPlan = planPack([heroConfig('invoker', 'Invoker', 'head', '12762', plain.name)], data, archive)
+    expect(plainPlan.errors).toEqual([])
+    expect(plainPlan.files.find((f) => f.target === 'models/heroes/invoker/invoker_hair.vmdl_c')?.injectParticles).toBeUndefined()
   })
 
   it('Lina: аркана Fiery Soul кладёт skin 1 на тело героя, а не только на причёску', () => {

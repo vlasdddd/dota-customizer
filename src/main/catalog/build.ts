@@ -63,6 +63,10 @@ const STRUCTURE_PREFAB_SET = new Set<string>(STRUCTURE_PREFABS)
 /** Стоковая частица, которую игра использует как пустой модификатор эффекта атаки. */
 const ATTACK_MODIFIER_STOCK = 'particles/econ/attack/attack_modifier_empty.vpcf'
 
+/** Unusual-вариант головы Northern Blight Style с самоцветом Frostbloom (атрибут 826). */
+export const UNUSUAL_NORTHERN_BLIGHT_ID = '12762-unusual-frostbloom'
+export const FROSTBLOOM_PARTICLE = 'particles/econ/seasonal/seasonal_ambient_silver.vpcf'
+
 const SLOT_ORDER = [
   'head', 'body_head', 'hair', 'shoulder', 'neck', 'arms', 'gloves',
   'weapon', 'weapon2', 'offhand_weapon', 'offhand_weapon2', 'offhand', 'shield', 'back', 'belt', 'armor',
@@ -828,13 +832,62 @@ export function buildCatalog(input: BuildCatalogInput): CatalogData {
       if (!heroSlot.itemIds.includes(id)) heroSlot.itemIds.push(id)
     }
   }
+
+  // Unusual Northern Blight Style: в игре это та же голова 12762 с самоцветом Frostbloom,
+  // который добавляет герою ambient-частицу 826 (seasonal_ambient_silver). Собираем локальный
+  // вариант из ресурсов установленной Dota 2: модель головы + штатная частица.
+  const northernBlightHead = catalogItems['12762']
+  const invoker = heroes.invoker
+  const invokerHeadSlot = invoker?.slots.find((s) => s.id === 'head')
+  if (
+    northernBlightHead &&
+    invoker &&
+    invokerHeadSlot &&
+    northernBlightHead.prefab === 'wearable' &&
+    northernBlightHead.slot === 'head' &&
+    northernBlightHead.heroIds.includes('invoker') &&
+    northernBlightHead.apply.model &&
+    archive.has(compiledPathFor(northernBlightHead.apply.model)) &&
+    archive.has(compiledPathFor(FROSTBLOOM_PARTICLE)) &&
+    !catalogItems[UNUSUAL_NORTHERN_BLIGHT_ID]
+  ) {
+    catalogItems[UNUSUAL_NORTHERN_BLIGHT_ID] = {
+      ...northernBlightHead,
+      id: UNUSUAL_NORTHERN_BLIGHT_ID,
+      name: 'Unusual Northern Blight Style — Frostbloom',
+      description: 'Northern Blight Style с эффектом самоцвета Frostbloom (Unusual Effect Gem).',
+      rarity: 'unusual',
+      rarityLabel: 'Unusual',
+      baseItem: false,
+      heroIds: ['invoker'],
+      apply: {
+        ...northernBlightHead.apply,
+        particleCreate: [
+          ...northernBlightHead.apply.particleCreate,
+          { path: FROSTBLOOM_PARTICLE, asset: '' }
+        ]
+      }
+    }
+    invokerHeadSlot.itemIds.push(UNUSUAL_NORTHERN_BLIGHT_ID)
+  }
+
   for (const hero of Object.values(heroes)) {
     hero.slots.sort((a, b) => {
       const ka = slotSortKey(a.id)
       const kb = slotSortKey(b.id)
       return ka[0] - kb[0] || ka[1] - kb[1] || ka[2].localeCompare(kb[2])
     })
-    for (const slot of hero.slots) slot.itemIds.sort((a, b) => Number(a) - Number(b))
+    for (const slot of hero.slots) {
+      slot.itemIds.sort((a, b) => {
+        const na = Number.parseInt(a, 10)
+        const nb = Number.parseInt(b, 10)
+        const validA = Number.isFinite(na)
+        const validB = Number.isFinite(nb)
+        if (validA && validB && na !== nb) return na - nb
+        if (validA !== validB) return validA ? -1 : 1
+        return a.localeCompare(b)
+      })
+    }
   }
 
   progress('items', 'Сборка категорий косметики…', 74)

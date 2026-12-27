@@ -1,6 +1,6 @@
 import type { Attr, CategoryId, CategoryMeta } from '../../shared/types'
 
-export const CATALOG_SCHEMA_VERSION = 16
+export const CATALOG_SCHEMA_VERSION = 17
 
 export interface ParticleSwap {
   /** исходный (стоковый) путь .vpcf из items_game */
