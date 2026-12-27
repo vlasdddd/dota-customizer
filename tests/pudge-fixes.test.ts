@@ -13,6 +13,41 @@ import { Db } from '../src/main/db'
 
 const STOCK = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\dota 2 beta\\game\\dota\\pak01_dir.vpk'
 
+/** Bounds of the first legacy single-mesh MBUF POSITION stream. */
+function legacyPositionBounds(model: Buffer): { min: number[]; max: number[] } {
+  const blocks = resourceBlocks(model)
+  const vb = blocks.find((b) => b.name === 'MBUF')
+  if (!vb) throw new Error('MBUF block missing')
+  const raw = model.subarray(vb.at, vb.at + vb.size)
+  const u32 = (at: number) => raw.readUInt32LE(at)
+  const table = u32(0)
+  const min = [Infinity, Infinity, Infinity]
+  const max = [-Infinity, -Infinity, -Infinity]
+  for (let i = 0; i < u32(4); i++) {
+    const at = table + i * 24
+    const count = u32(at)
+    const size = u32(at + 4) & 0x3ffffff
+    const fieldsAt = at + 8 + u32(at + 8)
+    const fieldCount = u32(at + 12)
+    const dataStart = at + 16 + u32(at + 16)
+    let posOffset = -1
+    for (let k = 0; k < fieldCount; k++) {
+      const fa = fieldsAt + k * 56
+      if (raw.toString('latin1', fa, fa + 32).replace(/\0.*$/, '').toUpperCase() === 'POSITION') posOffset = u32(fa + 40)
+    }
+    if (posOffset < 0 || !count || !size) continue
+    for (let n = 0; n < count; n++) {
+      const p = dataStart + n * size + posOffset
+      const xyz = [raw.readFloatLE(p), raw.readFloatLE(p + 4), raw.readFloatLE(p + 8)]
+      for (let k = 0; k < 3; k++) {
+        if (xyz[k] < min[k]) min[k] = xyz[k]
+        if (xyz[k] > max[k]) max[k] = xyz[k]
+      }
+    }
+  }
+  return { min, max }
+}
+
 describe.skipIf(!fs.existsSync(STOCK))('Pudge fixes', () => {
   const archive = new VpkArchive(STOCK)
   const read = (p: string) => archive.read(p)!
@@ -29,6 +64,12 @@ describe.skipIf(!fs.existsSync(STOCK))('Pudge fixes', () => {
     expect(names).not.toContain('hh_base')
     expect(names).not.toContain('hh_base_bot')
     expect(names).not.toContain('hh_pronga_01')
+    // The hook keeps its authored rest pose (inside the arm socket); the item's standalone
+    // idle clip rotated it away from the hole.
+    const rawBounds = legacyPositionBounds(hook)
+    const bakedBounds = legacyPositionBounds(out)
+    expect(bakedBounds.min.map((v) => Math.round(v))).toEqual(rawBounds.min.map((v) => Math.round(v)))
+    expect(bakedBounds.max.map((v) => Math.round(v))).toEqual(rawBounds.max.map((v) => Math.round(v)))
   })
 
   it('Pudge arcana Dismember breaks the indirect recursion through its stock parent particles', () => {

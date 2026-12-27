@@ -531,10 +531,7 @@ function rebindPudgeHookForHost(model: Buffer, hostBones: ReadonlySet<string>): 
   if (!hostBones.has('hh_base') || !hostBones.has('weapon_rt_1')) return model
   const ownBones = modelBoneNames(model)
   if (!ownBones.has('hh_base') || !ownBones.has('hh_pronga_01')) return model
-  const withoutHookBase = new Set(hostBones)
-  withoutHookBase.delete('hh_base')
-  const posed = bakeIdlePose(model, withoutHookBase)
-  return renameBoneInModel(posed, 'hh_base', 'pudge_hook_base')
+  return renameBoneInModel(model, 'hh_base', 'pudge_hook_base')
 }
 
 function staticWearableSingleMesh(model: Buffer, host: Buffer | null, preserveRestPose = false): Buffer {
@@ -542,17 +539,22 @@ function staticWearableSingleMesh(model: Buffer, host: Buffer | null, preserveRe
   const hostBones = modelBoneNames(host)
   if (hostBones.size === 0) return model
   let source = model
+  let keepRestPose = preserveRestPose
   if (!preserveRestPose) {
     try {
-      source = rebindPudgeHookForHost(model, hostBones)
+      const rebound = rebindPudgeHookForHost(model, hostBones)
+      if (rebound !== model) {
+        source = rebound
+        keepRestPose = true
+      }
     } catch {
       source = model
     }
   }
-  // Bake the item's idle first frame into its unique bone rest transforms. The AGRP bone array
-  // then holds the local transforms of the pose we want the item to have in the hero's rest state.
+  // Bake the item's idle first frame into its unique bone rest transforms. The Pudge hook keeps
+  // its authored rest pose: its standalone idle clip points the hook away from the arm socket.
   let baked: Buffer = source
-  if (!preserveRestPose) {
+  if (!keepRestPose) {
     try {
       baked = bakeIdlePose(source, hostBones)
     } catch {
