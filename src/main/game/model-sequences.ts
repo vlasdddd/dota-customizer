@@ -317,15 +317,19 @@ export function displacedSequenceNames(model: Buffer, plain: Buffer, activeModif
     // next to hh_idle / hh_loadout), so it loses its activities unless it is the exact-name stock
     // sequence at its own stock slot (Lina's loadout_alt_facial).
     const activeKeys = new Set<string>()
+    const harpoonKeys = new Set<string>()
     const exactStock = new Set<string>()
     for (let i = 0; i < theirs.names.length && i < ours.names.length; i++) {
       const plainName = theirs.names[i]
       const got = ours.names[i]
       if (plainName && got && plainName.toLowerCase() === got.toLowerCase()) exactStock.add(got.toLowerCase())
     }
+    const harpoonActive = active.has('harpoon')
     for (const [name, acts] of ours.byName) {
       if (!acts.some((a) => active.has(a.toLowerCase()))) continue
-      activeKeys.add(keyOf(acts.filter((a) => !active.has(a.toLowerCase()))))
+      const eff = acts.filter((a) => !active.has(a.toLowerCase()))
+      activeKeys.add(keyOf(eff))
+      if (harpoonActive && acts.some((a) => a.toLowerCase() === 'harpoon')) harpoonKeys.add(keyOf(eff))
     }
     const out: string[] = []
     for (let i = 0; i < theirs.names.length; i++) {
@@ -343,12 +347,22 @@ export function displacedSequenceNames(model: Buffer, plain: Buffer, activeModif
       if (!out.includes(key)) out.push(key)
     }
     // Leftover plain variants that would compete with an activated one for the same effective
-    // activity set lose their activities unless they are an exact-name stock sequence.
+    // activity set lose their activities unless they are an exact-name stock sequence. With
+    // Golden Ripper the harpoon clips win over the arcana's own plain action variants: rare idle
+    // (arc_idle_rare_buttscratch), attacks (arc_attack_alt_*) and the ti7 loadout move hh_base to
+    // the belt/ground, while their harpoon versions keep the hook in the hand.
     for (const [name, acts] of ours.byName) {
       const key = name.toLowerCase()
-      if (exactStock.has(key) || needsActive(acts) || out.includes(key)) continue
+      if (exactStock.has(key) || out.includes(key)) continue
+      const raw = acts.map((a) => a.toLowerCase())
       const eff = acts.filter((a) => !active.has(a.toLowerCase()))
-      if (eff.some((a) => a.startsWith('ACT_')) && activeKeys.has(keyOf(eff))) out.push(key)
+      const effKey = keyOf(eff)
+      if (harpoonKeys.has(effKey) && !raw.includes('harpoon') && eff.some((a) => a.startsWith('ACT_'))) {
+        out.push(key)
+        continue
+      }
+      if (needsActive(acts)) continue
+      if (eff.some((a) => a.startsWith('ACT_')) && activeKeys.has(effKey)) out.push(key)
     }
     // Sequences the item brings beyond the stock list were not placed at any stock index. If they
     // do not use an active modifier, their plain activity would let the game pick them over the

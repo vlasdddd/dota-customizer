@@ -213,6 +213,20 @@ describe.skipIf(!fs.existsSync(STOCK))('Pudge fixes', () => {
       }
       expect(bodySeq.activity('arc_mid_pudge_idle')).not.toContain('ACT_DOTA_IDLE')
       expect(bodySeq.activity('arc_pudge_loadout')).not.toContain('ACT_DOTA_LOADOUT')
+      // Also silence the other plain arcana variants that would otherwise be chosen first while
+      // standing (rare idle), attacking or loading out: they move hh_base away from the hand.
+      for (const name of ['arc_idle_rare_buttscratch', 'arc_idle_rare_groundscratch']) {
+        expect(bodySeq.activity(name), name).not.toContain('ACT_DOTA_IDLE_RARE')
+      }
+      for (const name of ['arc_attack_alt_1', 'arc_attack_alt_2', 'arc_attack_alt_3']) {
+        expect(bodySeq.activity(name), name).not.toContain('ACT_DOTA_ATTACK')
+      }
+      for (const name of ['arc_high_pudge_loadout_ti7', 'arc_high_pudge_loadout_ti7_ao']) {
+        expect(bodySeq.activity(name), name).not.toContain('ACT_DOTA_LOADOUT')
+      }
+      expect(bodySeq.activity('hh_arc_idle_rare_buttscratch')).toContain('ACT_DOTA_IDLE_RARE')
+      expect(bodySeq.activity('hh_arc_attack_alt_1')).toContain('ACT_DOTA_ATTACK')
+      expect(bodySeq.activity('hh_loadout_ti7')).toContain('ACT_DOTA_LOADOUT')
 
       // Pudge's hook projectile particle renders the weapon model. It must get the hook-only copy,
       // not the combined hook+bracer file (otherwise the bracer/reel flies with the thrown hook).

@@ -65,14 +65,16 @@ function playWithout(
   }
   for (const x of list) {
     const acts = activities(x)
-    if (!acts || needed.has(x)) continue
+    if (!acts) continue
     if (displaced) {
-      // Stock-position sequences stay protected; `displaced` also lists the item's leftover
-      // variants that are not placed at any stock index (e.g. arc_mid_pudge_idle after hh_idle
-      // took the idle slot), so they cannot hijack the game's activity lookup.
+      // Stock-position sequences stay protected; `displaced` lists the sequences that must not
+      // keep their activities: stock leftovers and, when Golden Ripper equips harpoon clips,
+      // the arcana plain rare-idle/attack/loadout variants (including ones that used another
+      // equipped modifier such as arcana_back or pudge_ti7_immortal).
       if (displaced.has(nameOfItem(x))) acts.items = acts.items.filter((a) => !isAct(a))
       continue
     }
+    if (needed.has(x)) continue
     const names = acts.items.map(nameOf)
     if (names.some((n) => !isActName(n))) {
       // A sibling with modifiers competes only when its whole activity set equals one the item
