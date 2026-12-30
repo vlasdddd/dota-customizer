@@ -69,6 +69,10 @@ export const UNUSUAL_POWDERSLED_CANNON_ID = '12834-unusual-frostbloom'
 export const POWDERSLED_CANNON_AMBIENT = 'particles/econ/items/techies/techies_squad_penguins/techies_squad_penguins_weapon_ambient.vpcf'
 export const FROSTBLOOM_PARTICLE = 'particles/econ/seasonal/seasonal_ambient_silver.vpcf'
 
+/** Blade of Tears (Morphling, 6833) с самоцветом Trail of Burning Doom (атрибут 96): пламя и лавовый след. */
+export const BLADE_OF_TEARS_BURNING_ID = '6833-trail-of-burning-doom'
+export const TRAIL_OF_BURNING_DOOM_PARTICLE = 'particles/econ/courier/courier_trail_lava/courier_trail_lava.vpcf'
+
 const SLOT_ORDER = [
   'head', 'body_head', 'hair', 'shoulder', 'neck', 'arms', 'gloves',
   'weapon', 'weapon2', 'offhand_weapon', 'offhand_weapon2', 'offhand', 'shield', 'back', 'belt', 'armor',
@@ -877,6 +881,37 @@ export function buildCatalog(input: BuildCatalogInput): CatalogData {
   addUnusualFrostbloom('12762', UNUSUAL_NORTHERN_BLIGHT_ID, 'Unusual Northern Blight Style — Frostbloom', 'Northern Blight Style', 'invoker', 'head')
   // Techies: пушка Powdersled Rookery Cannon (12834) с самоцветом Frostbloom.
   addUnusualFrostbloom('12834', UNUSUAL_POWDERSLED_CANNON_ID, 'Unusual Powdersled Rookery Cannon — Frostbloom', 'Powdersled Rookery Cannon', 'techies', 'weapon')
+
+  // Blade of Tears (Morphling, 6833) с эффектом самоцвета Trail of Burning Doom (атрибут 96):
+  // в игре это тот же предмет с частицей courier_trail_lava — пламя и лавовый след при движении.
+  // Добавляем как отдельные «горящие» клинки, не меняя обычный Blade of Tears.
+  const bladeBase = catalogItems['6833']
+  const morphling = heroes.morphling
+  const morphArms = morphling?.slots.find((s) => s.id === 'arms')
+  if (
+    bladeBase && morphling && morphArms && !catalogItems[BLADE_OF_TEARS_BURNING_ID]
+    && bladeBase.prefab === 'wearable' && bladeBase.heroIds.includes('morphling')
+    && morphArms.itemIds.includes('6833') && bladeBase.apply.model
+    && archive.has(compiledPathFor(bladeBase.apply.model))
+    && archive.has(compiledPathFor(TRAIL_OF_BURNING_DOOM_PARTICLE))
+  ) {
+    catalogItems[BLADE_OF_TEARS_BURNING_ID] = {
+      ...bladeBase,
+      id: BLADE_OF_TEARS_BURNING_ID,
+      name: 'Blade of Tears — Trail of Burning Doom',
+      description: 'Blade of Tears с эффектом самоцвета Trail of Burning Doom (Ethereal Gem), как у «Autographed Blade of Tears»: клинки охвачены пламенем, а за героем остаётся лавовый след.',
+      baseItem: false,
+      heroIds: ['morphling'],
+      apply: {
+        ...bladeBase.apply,
+        particleCreate: [
+          ...bladeBase.apply.particleCreate.filter((p) => p.path !== TRAIL_OF_BURNING_DOOM_PARTICLE),
+          { path: TRAIL_OF_BURNING_DOOM_PARTICLE, asset: '' }
+        ]
+      }
+    }
+    morphArms.itemIds.push(BLADE_OF_TEARS_BURNING_ID)
+  }
 
   for (const hero of Object.values(heroes)) {
     hero.slots.sort((a, b) => {
