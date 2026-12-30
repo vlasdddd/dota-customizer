@@ -388,7 +388,7 @@ export function SettingsPage({
               Герои, слоты, предметы, названия и изображения берутся из установленной Dota 2. Сторонние сайты и готовые модели не используются.
             </p>
             <div className="mt-3 rounded-xl border border-white/[0.055] bg-black/15 px-3.5 py-3 text-[11.5px] leading-relaxed text-slate-500">
-              Версия приложения <span className="font-bold text-white">0.1.10</span> · Electron · React · TypeScript · SQLite.
+              Версия приложения <span className="font-bold text-white">0.1.11</span> · Electron · React · TypeScript · SQLite.
             </div>
           </section>
         </div>

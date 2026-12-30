@@ -116,6 +116,52 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
   const soundSwaps: SoundSwap[] = []
   const voiceCues: VoiceCue[] = []
 
+  // Папки частиц героев: имя папки не всегда совпадает с id героя (Drow Ranger → hero_drow,
+  // Storm Spirit → hero_stormspirit), поэтому токены берутся из скрипта героя и его обычных
+  // предметов (не арканы: именно аркана Rubick заменяет эффекты украденных способностей).
+  const particleFolderOf = (path: string | null | undefined): string => {
+    const match = /^particles\/units\/heroes\/hero_([a-z0-9_]+)\//i.exec(path || '')
+    return match ? match[1].toLowerCase() : ''
+  }
+  const itemFolderTokens = new Map<string, Set<string>>()
+  for (const item of Object.values(data.items)) {
+    if (!item.heroIds?.length || item.rarity === 'arcana') continue
+    const tokens = new Set<string>()
+    for (const swap of [...item.apply.particles, ...item.apply.pathSwaps, ...item.apply.particleCombined, ...item.apply.snapshots]) {
+      const token = particleFolderOf(swap.from)
+      if (token) tokens.add(token)
+    }
+    for (const token of tokens) {
+      for (const heroId of item.heroIds) {
+        const set = itemFolderTokens.get(heroId) || new Set<string>()
+        set.add(token)
+        itemFolderTokens.set(heroId, set)
+      }
+    }
+  }
+  const ownTokensByHero = new Map<string, Set<string>>()
+  const heroParticleTokens = (heroId: string): Set<string> => {
+    const cached = ownTokensByHero.get(heroId)
+    if (cached) return cached
+    const hero = data.heroes[heroId]
+    const tokens = new Set<string>()
+    if (hero) {
+      const segments = (hero.model || '').split('/')
+      const candidates = [hero.id, (hero.key || '').replace(/^npc_dota_hero_/i, ''), segments[segments.length - 1]?.replace(/\.vmdl$/i, ''), segments[segments.length - 2]]
+      for (const raw of candidates) {
+        const token = (raw || '').trim().toLowerCase()
+        if (token) tokens.add(token)
+      }
+      try {
+        const script = archive.readText(`scripts/npc/heroes/${hero.key}.txt`, 'latin1') || ''
+        for (const match of script.matchAll(/particles\/units\/heroes\/hero_([a-z0-9_]+)\//gi)) tokens.add(match[1].toLowerCase())
+      } catch { /* герой без скрипта */ }
+    }
+    for (const token of itemFolderTokens.get(heroId) || []) tokens.add(token)
+    ownTokensByHero.set(heroId, tokens)
+    return tokens
+  }
+
   for (const config of configs) {
     const heroKey = config.category === 'heroes'
       ? data.heroes[config.targetId]?.key.replace(/^npc_dota_hero_/, '')
@@ -206,6 +252,14 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
 
       // Обычные операции выбранных предметов (модели слотов, арканы, призывы, частицы).
       const baseOperations: SupportOperation[] = []
+      const heroTokens = heroParticleTokens(hero.id)
+      // Частицы в папке другого героя (hero_windrunner, hero_invoker, ...) принадлежат его способностям.
+      // Аркана Rubick заменяет такие файлы для украденных способностей, но в файловом моде это
+      // испортило бы заклинания оригинальных героев (метеор Invoker, Finger of Death Lion и т. д.).
+      const foreignHeroParticle = (target: string): boolean => {
+        const token = particleFolderOf(target)
+        return Boolean(token && !heroTokens.has(token))
+      }
       for (const selection of config.selections) {
         const item = data.items[selection.itemId]
         if (!item) {
@@ -246,6 +300,11 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
           ? { ...item, apply: { ...withParticleFilter, particles: [], particleCombined: [], particleCreate: [], pathSwaps: [] } }
           : { ...item, apply: withParticleFilter }
         const ev = evaluateHeroItemSupport(archive, hero, slot, evaluatedItem, data.unitModels)
+        const foreignParticles = ev.operations.filter((op) => foreignHeroParticle(op.target))
+        if (foreignParticles.length > 0) {
+          ev.operations = ev.operations.filter((op) => !foreignHeroParticle(op.target))
+          warnings.push(`${slot.label}: ${item.name} — эффекты украденных способностей других героев не устанавливаются (${foreignParticles.length} шт.), чтобы не менять способности их владельцев`)
+        }
         if (swappedModel && swappedModel !== item.apply.model && modelIsModern(swappedModel)) {
           const stockTarget = slot.defaultModel ? compiledPathFor(slot.defaultModel) : ''
           for (const op of ev.operations) {

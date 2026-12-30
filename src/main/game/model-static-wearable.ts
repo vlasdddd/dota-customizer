@@ -19,7 +19,7 @@
 import { MeshoptDecoder } from 'meshoptimizer/decoder'
 import { readKv3, numberOf, setNumber, type Kv3Block, type Kv3Node } from './kv3'
 import { writeKv3 } from './kv3-write'
-import { buildResourceFile, resourceBlock, resourceBlocks } from './resource'
+import { addResourceBlock, buildResourceFile, resourceBlock, resourceBlocks } from './resource'
 import { bakeIdlePose } from './model-idle-pose'
 import { modelBoneNames } from './model-attachments'
 import { array, detached, items, member, numberLike, val as int, type Arr, type Num } from './kv3-nodes'
@@ -374,7 +374,7 @@ function encodeFrame(normal: number[], tangent: number[], left: boolean): [numbe
 // ---------------------------------------------------------------------------------------------
 // Old VBIB block (MBUF) vertex buffers.
 
-interface VbField { name: string; dxgi: number; offset: number }
+interface VbField { name: string; dxgi: number; offset: number; formatAt: number }
 interface VertexBufferInfo {
   count: number
   size: number
@@ -405,7 +405,7 @@ function readVbib(raw: Buffer): VertexBufferInfo[] | null {
       for (let k = 0; k < fieldCount; k++) {
         const fa = fieldsAt + k * 56
         const name = raw.toString('latin1', fa, fa + 32).replace(/\0.*$/, '')
-        fields.push({ name, dxgi: u32(fa + 36), offset: u32(fa + 40) })
+        fields.push({ name, dxgi: u32(fa + 36), offset: u32(fa + 40), formatAt: fa + 36 })
       }
       out.push({ count, size, dataStart, fields, compressed: false })
     }
@@ -693,15 +693,18 @@ function staticWearableSingleMesh(model: Buffer, host: Buffer | null, preserveRe
       const indexField = vb.fields.find((f) => f.name.toUpperCase() === 'BLENDINDICES')
       const weightField = vb.fields.find((f) => f.name.toUpperCase() === 'BLENDWEIGHT')
       if (!posField || !normalField || !indexField || !weightField) return baked
-      if (posField.dxgi !== 6 || normalField.dxgi !== 28 || indexField.dxgi !== 30 || weightField.dxgi !== 28) return baked
+      if (posField.dxgi !== 6 || (normalField.dxgi !== 28 && normalField.dxgi !== 42) || indexField.dxgi !== 30 || weightField.dxgi !== 28) return baked
       if (posField.offset + 12 > vb.size || normalField.offset + 4 > vb.size || indexField.offset + 4 > vb.size || weightField.offset + 4 > vb.size) return baked
+      // Older items can already store the normal as a packed 32-bit frame (dxgi 42); it is
+      // rewritten below into the legacy packed frame (dxgi 28) the combiner expects.
+      const packedNormal = normalField.dxgi === 42
       for (let n = 0; n < vb.count; n++) {
         const at = vb.dataStart + n * vb.size
         const p = [raw.readFloatLE(at + posField.offset), raw.readFloatLE(at + posField.offset + 4), raw.readFloatLE(at + posField.offset + 8)]
         const nb = at + normalField.offset
         const ib = at + indexField.offset
         const wb = at + weightField.offset
-        const frame = decodeFrame(raw[nb], raw[nb + 1], raw[nb + 2], raw[nb + 3])
+        const frame = packedNormal ? decodePackedFrame(raw, nb) : decodeFrame(raw[nb], raw[nb + 1], raw[nb + 2], raw[nb + 3])
         const idx = [raw[ib], raw[ib + 1], raw[ib + 2], raw[ib + 3]]
         const weights = [raw[wb], raw[wb + 1], raw[wb + 2], raw[wb + 3]].map((x) => x / 255)
 
@@ -757,6 +760,7 @@ function staticWearableSingleMesh(model: Buffer, host: Buffer | null, preserveRe
         const enc = encodeFrame(normalize(outNormal), normalize(outTangent), frame.left)
         raw[nb] = enc[0]; raw[nb + 1] = enc[1]; raw[nb + 2] = enc[2]; raw[nb + 3] = enc[3]
       }
+      if (packedNormal) raw.writeUInt32LE(28, normalField.formatAt)
     }
 
     // New MDAT skeleton: static palette entries only, in the same order as DATA's skeleton.
@@ -1009,15 +1013,17 @@ function staticWearableMultiMesh(model: Buffer, host: Buffer | null, preserveRes
         const indexField = vb.fields.find((f) => f.name.toUpperCase() === 'BLENDINDICES')
         const weightField = vb.fields.find((f) => f.name.toUpperCase() === 'BLENDWEIGHT')
         if (!posField || !normalField || !indexField || !weightField) return baked
-        if (posField.dxgi !== 6 || normalField.dxgi !== 28 || indexField.dxgi !== 30 || weightField.dxgi !== 28) return baked
+        if (posField.dxgi !== 6 || (normalField.dxgi !== 28 && normalField.dxgi !== 42) || indexField.dxgi !== 30 || weightField.dxgi !== 28) return baked
         if (posField.offset + 12 > vb.size || normalField.offset + 4 > vb.size || indexField.offset + 4 > vb.size || weightField.offset + 4 > vb.size) return baked
+        // Packed modern normal frames (dxgi 42) are rewritten below as legacy frames (dxgi 28).
+        const packedNormal = normalField.dxgi === 42
         for (let n = 0; n < vb.count; n++) {
           const at = vb.dataStart + n * vb.size
           const p = [raw.readFloatLE(at + posField.offset), raw.readFloatLE(at + posField.offset + 4), raw.readFloatLE(at + posField.offset + 8)]
           const nb = at + normalField.offset
           const ib = at + indexField.offset
           const wb = at + weightField.offset
-          const frame = decodeFrame(raw[nb], raw[nb + 1], raw[nb + 2], raw[nb + 3])
+          const frame = packedNormal ? decodePackedFrame(raw, nb) : decodeFrame(raw[nb], raw[nb + 1], raw[nb + 2], raw[nb + 3])
           const idx = [raw[ib], raw[ib + 1], raw[ib + 2], raw[ib + 3]]
           const weights = [raw[wb], raw[wb + 1], raw[wb + 2], raw[wb + 3]].map((x) => x / 255)
           const outPos = [0, 0, 0]
@@ -1072,6 +1078,7 @@ function staticWearableMultiMesh(model: Buffer, host: Buffer | null, preserveRes
           const enc = encodeFrame(normalize(outNormal), normalize(outTangent), frame.left)
           raw[nb] = enc[0]; raw[nb + 1] = enc[1]; raw[nb + 2] = enc[2]; raw[nb + 3] = enc[3]
         }
+        if (packedNormal) raw.writeUInt32LE(28, normalField.formatAt)
       }
       changedVbib.set(pm.meshVbibIndex, raw)
     }
@@ -1189,13 +1196,175 @@ function staticWearableMultiMesh(model: Buffer, host: Buffer | null, preserveRes
   }
 }
 
-/** Static-bakes a wearable onto hero body bones; supports one or several legacy MDAT/MBUF meshes. */
+/**
+ * Adds an AGRP animation skeleton built from the model's DATA skeleton when the model has none.
+ * Some modern-layout items (Lion's Tyrian Mulctant Pall cape) ship MVTX/MIDX + DATA only; after
+ * modernStaticWearableForHost turns them into a legacy static mesh, this rest-pose AGRP (parent
+ * indices and local bone transforms copied from DATA) lets staticWearableForHost bake the mesh
+ * onto the hero body bones like any other wearable.
+ */
+export function withAgrpFromDataSkeleton(model: Buffer): Buffer {
+  try {
+    if (!resourceBlocks(model).some((b) => b.name === 'DATA')) return model
+    if (resourceBlocks(model).some((b) => b.name === 'AGRP')) return model
+    const dataKv = readKv3(resourceBlock(model, 'DATA').data)
+    if (dataKv.root.kind !== 'object') return model
+    const sk = get(dataKv.root, 'm_modelSkeleton')
+    if (sk?.kind !== 'object') return model
+    const names = list(get(sk, 'm_boneName'))
+    const parents = list(get(sk, 'm_nParent'))
+    const positions = list(get(sk, 'm_bonePosParent'))
+    const rotations = list(get(sk, 'm_boneRotParent'))
+    const scales = list(get(sk, 'm_boneScaleParent'))
+    if (names.length === 0 || parents.length !== names.length || positions.length !== names.length
+      || rotations.length !== names.length || scales.length !== names.length) return model
+    const parentLike = parents.find((n): n is Num => n.kind === 'number')
+    if (!parentLike) return model
+    const bones: Kv3Node[] = names.map((nameNode, i) => {
+      const members = new Map<string, Kv3Node>()
+      members.set('m_name', { kind: 'string', value: nameNode.kind === 'string' ? nameNode.value : '' })
+      members.set('m_parent', numberLike(parentLike, Math.trunc(int(dataKv, parents[i]))))
+      members.set('m_pos', detached(dataKv, positions[i]))
+      members.set('m_quat', detached(dataKv, rotations[i]))
+      members.set('m_scale', detached(dataKv, scales[i]))
+      return { kind: 'object', members }
+    })
+    const key: Kv3Node = {
+      kind: 'object',
+      members: new Map<string, Kv3Node>([
+        ['m_name', { kind: 'string', value: '' }],
+        ['m_boneArray', { kind: 'array', items: bones }]
+      ])
+    }
+    const root: Kv3Node = { kind: 'object', members: new Map<string, Kv3Node>([['m_decodeKey', key]]) }
+    return addResourceBlock(model, 'AGRP', writeKv3({ ...dataKv, root }))
+  } catch {
+    return model
+  }
+}
+
+/**
+ * Decodes one legacy MBUF block whose vertex/index buffers are Meshopt-compressed into the
+ * plain layout staticWearableForHost works with. Returns null for already plain blocks.
+ */
+function decompressLegacyMbuf(raw: Buffer): Buffer | null {
+  try {
+    if (raw.length < 16) return null
+    const u32 = (at: number) => raw.readUInt32LE(at)
+    const vbAt = u32(0)
+    const vbCount = u32(4)
+    const ibAt = 8 + u32(8)
+    const ibCount = u32(12)
+    if (vbCount <= 0 || vbAt + vbCount * 24 > raw.length || ibAt + ibCount * 24 > raw.length) return null
+    let compressed = false
+    const vertices: LegacyVertexBuffer[] = []
+    for (let i = 0; i < vbCount; i++) {
+      const at = vbAt + i * 24
+      const count = u32(at)
+      const size = u32(at + 4) & 0x3ffffff
+      const fieldsAt = at + 8 + u32(at + 8)
+      const fieldCount = u32(at + 12)
+      const dataStart = at + 16 + u32(at + 16)
+      const dataLen = u32(at + 20)
+      if (!count || !size || fieldsAt + fieldCount * 56 > raw.length || dataStart + dataLen > raw.length) return null
+      const fields: LegacyVertexBuffer['fields'] = []
+      for (let k = 0; k < fieldCount; k++) {
+        const fa = fieldsAt + k * 56
+        fields.push({
+          name: raw.toString('latin1', fa, fa + 32).replace(/\0.*$/, ''),
+          semanticIndex: u32(fa + 32),
+          format: u32(fa + 36),
+          offset: u32(fa + 40)
+        })
+      }
+      let data: Buffer
+      if (dataLen === count * size) {
+        data = Buffer.from(raw.subarray(dataStart, dataStart + dataLen))
+      } else {
+        compressed = true
+        data = Buffer.alloc(count * size)
+        MeshoptDecoder.decodeVertexBuffer(data, count, size, raw.subarray(dataStart, dataStart + dataLen))
+      }
+      vertices.push({ count, stride: size, fields, data })
+    }
+    const indices: LegacyIndexBuffer[] = []
+    for (let i = 0; i < ibCount; i++) {
+      const at = ibAt + i * 24
+      const count = u32(at)
+      const width = u32(at + 4)
+      const dataStart = at + 16 + u32(at + 16)
+      const dataLen = u32(at + 20)
+      if (count <= 0 || (width !== 2 && width !== 4) || dataStart + dataLen > raw.length) return null
+      let data: Buffer
+      if (dataLen === count * width) {
+        data = Buffer.from(raw.subarray(dataStart, dataStart + dataLen))
+      } else {
+        compressed = true
+        data = Buffer.alloc(count * width)
+        try {
+          MeshoptDecoder.decodeIndexBuffer(data, count, width, raw.subarray(dataStart, dataStart + dataLen))
+        } catch {
+          try {
+            MeshoptDecoder.decodeIndexSequence(data, count, width, raw.subarray(dataStart, dataStart + dataLen))
+          } catch {
+            return null
+          }
+        }
+      }
+      indices.push({ count, width, data })
+    }
+    if (!compressed) return null
+    const limit = vertices[0]?.count ?? 0
+    for (const ib of indices) {
+      for (let k = 0; k < ib.count; k++) {
+        const v = ib.width === 2 ? ib.data.readUInt16LE(k * 2) : ib.data.readUInt32LE(k * 4)
+        if (v >= limit) return null
+      }
+    }
+    return legacyMbuf(vertices, indices)
+  } catch {
+    return null
+  }
+}
+
+/** Replaces compressed legacy MBUF blocks referenced by CTRL with plain decoded ones. */
+function decompressLegacyMbufs(model: Buffer): Buffer {
+  try {
+    const blocks = resourceBlocks(model)
+    const ctrlIndex = blocks.findIndex((b) => b.name === 'CTRL')
+    if (ctrlIndex < 0) return model
+    const ctrlKv = readKv3(model.subarray(blocks[ctrlIndex].at, blocks[ctrlIndex].at + blocks[ctrlIndex].size))
+    const rows = list(get(ctrlKv.root, 'embedded_meshes'))
+    let out = model
+    const done = new Set<number>()
+    for (const row of rows) {
+      const vbibIndex = blockIndexAt(ctrlKv, row, 'vbib_block')
+      if (vbibIndex < 0 || done.has(vbibIndex)) continue
+      const block = resourceBlocks(out)[vbibIndex]
+      if (!block || block.name !== 'MBUF') continue
+      const rebuilt = decompressLegacyMbuf(out.subarray(block.at, block.at + block.size))
+      if (!rebuilt) continue
+      done.add(vbibIndex)
+      out = replaceBlockAt(out, vbibIndex, rebuilt)
+    }
+    return out
+  } catch {
+    return model
+  }
+}
+
+/**
+ * Static-bakes a wearable onto hero body bones; supports one or several legacy MDAT/MBUF meshes.
+ */
 export function staticWearableForHost(
   model: Buffer,
   host: Buffer | null,
   options: { preserveRestPose?: boolean; allowMultipleMeshes?: boolean } = {}
 ): Buffer {
   if (!host) return model
+  try {
+    model = decompressLegacyMbufs(model)
+  } catch { /* uncompressed or unreadable buffers stay as they are */ }
   try {
     const blocks = resourceBlocks(model)
     const ctrlBlock = blocks.find((b) => b.name === 'CTRL')

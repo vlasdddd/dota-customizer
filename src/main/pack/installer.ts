@@ -14,7 +14,7 @@ import { withBodygroups, withoutMeshes } from '../game/model-bodygroups'
 import { clothControlBones, hasCloth, withoutCloth } from '../game/model-cloth'
 import { withSkin } from '../game/model-skin'
 import { bakeIdlePose } from '../game/model-idle-pose'
-import { modernStaticWearableForHost, prepareModernWearableCodec, staticWearableForHost } from '../game/model-static-wearable'
+import { modernStaticWearableForHost, prepareModernWearableCodec, staticWearableForHost, withAgrpFromDataSkeleton } from '../game/model-static-wearable'
 import { withWearableSkeletons } from '../game/model-wearable-animation'
 import { modelBoneNameMap, remapSnapshotBones } from '../game/model-snapshot-bones'
 import { displacedSequenceNames, numberedAs, withMotionOf } from '../game/model-sequences'
@@ -1246,12 +1246,15 @@ export class PackInstaller {
                   // as legacy MDAT/MBUF keeping its baked skeleton, then static-bake the refit
                   // geometry onto the hero bones like any other stock wearable.
                   const legacy = modernStaticWearableForHost(bytes, hostModel, { keepAgrp: true, preserveRestPose: true })
-                  if (legacy !== bytes && resourceBlocks(legacy).some((b) => b.name === 'AGRP')) {
-                    const baked = staticWearableForHost(legacy, hostModel, { preserveRestPose: true, allowMultipleMeshes: true })
+                  if (legacy !== bytes) {
+                    // Часть современных моделей (плащ Lion «Tyrian Mulctant Pall») идёт без AGRP:
+                    // строим AGRP из DATA-скелета, чтобы запечь её на кости тела героя.
+                    const staged = withAgrpFromDataSkeleton(legacy)
+                    const baked = staticWearableForHost(staged, hostModel, { preserveRestPose: true, allowMultipleMeshes: true })
                     if (baked !== legacy && !resourceBlocks(baked).some((b) => b.name === 'AGRP')) converted = baked
                   }
                 } else {
-                  converted = staticWearableForHost(bytes, hostModel)
+                  converted = staticWearableForHost(bytes, hostModel, { allowMultipleMeshes: true })
                 }
                 bytes = converted
               } catch { /* keep the model as it is */ }
