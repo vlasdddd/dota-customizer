@@ -42,6 +42,29 @@ export function hasCloth(model: Buffer): boolean {
   }
 }
 
+/**
+ * Skeleton bones driven by a model's cloth simulation (its FE model control points), lowercased.
+ * Control names starting with `$` are internal cloth helpers rather than skeleton bones.
+ */
+export function clothControlBones(model: Buffer | null): string[] {
+  if (!model) return []
+  try {
+    const found = feModel(model)
+    if (!found || found.fe.kind !== 'object') return []
+    const names = found.fe.members.get('m_CtrlName')
+    if (names?.kind !== 'array') return []
+    const out = new Set<string>()
+    for (const item of names.items) {
+      if (item.kind !== 'string') continue
+      const name = item.value.trim().toLowerCase()
+      if (name && !name.startsWith('$')) out.add(name)
+    }
+    return [...out]
+  } catch {
+    return []
+  }
+}
+
 /** Whether a hero's body has cloth that is carried with a local force other than 1 (e.g. Centaur). */
 export function dragsCloth(body: Buffer | null): boolean {
   try {
