@@ -11,7 +11,7 @@ import { particleFacts, type ParticleFacts } from '../game/particle-classify'
 import { modelAttachmentBones, modelBoneNames, withAttachments } from '../game/model-attachments'
 import { mergedModel } from '../game/model-merge'
 import { withBodygroups, withoutMeshes } from '../game/model-bodygroups'
-import { withoutCloth } from '../game/model-cloth'
+import { clothControlBones, hasCloth, withoutCloth } from '../game/model-cloth'
 import { withSkin } from '../game/model-skin'
 import { bakeIdlePose } from '../game/model-idle-pose'
 import { modernStaticWearableForHost, prepareModernWearableCodec, staticWearableForHost } from '../game/model-static-wearable'
@@ -244,6 +244,10 @@ export function breakParticleCycles(
  * bracer merged into it (file-only install), point the projectile at a hook-only copy instead. */
 const PUDGE_HOOK_WEAPON_MODEL = 'models/heroes/pudge/righthook.vmdl'
 const PUDGE_HOOK_PROJECTILE_MODEL = 'models/dc_generated/pudge_righthook_only.vmdl'
+
+/** Плащ арканы Windranger: ставится на стоковый путь спины героя. */
+const ARCANA_CAPE_MODEL = 'models/items/windrunner/windrunner_arcana/wr_arcana_cape.vmdl_c'
+const ARCANA_CAPE_TARGET = 'models/heroes/windrunner/windrunner_cape.vmdl_c'
 
 function retargetHookProjectileParticle(file: Buffer, fromModel: string, toModel: string): Buffer | null {
   const fromLower = fromModel.replace(/_c$/i, '').toLowerCase()
@@ -1172,6 +1176,33 @@ export class PackInstaller {
             attackEntry.children.push(...plan.emblemAttackParticles)
           }
         }
+        /**
+         * Cape of the Rising Gale (Windranger arcana): the real cape moves because of its cloth
+         * simulation (PHYS), and the static bake strips PHYS and freezes it in game. Keep this one
+         * cape raw on the stock back path when the arcana body it is combined with already carries
+         * its cloth control bones. Other wearables (hair, shoulders) stay static-baked: raw copies
+         * of them in the combined model stretched and broke rendering.
+         */
+        const rawClothSources = new Set<string>()
+        const clothCapeTargets = new Set<string>()
+        for (const [target, entry] of planned) {
+          if (entry.kind !== 'model' || entry.source !== ARCANA_CAPE_MODEL || target !== ARCANA_CAPE_TARGET) continue
+          if (entry.stripCloth || !entry.bakeIdlePose || !entry.bakeHostTarget) continue
+          const cape = archive.read(entry.source)
+          if (!cape || !hasCloth(cape)) continue
+          const hostSource = planned.get(entry.bakeHostTarget)?.source ?? entry.bakeHostTarget
+          const host = modelBytes(hostSource)
+          if (!host) continue
+          const hostBones = modelBoneNames(host)
+          const controls = clothControlBones(cape)
+          if (controls.length === 0) continue
+          const native = controls.filter((bone) => hostBones.has(bone)).length
+          // Почти все кости ткани плаща должны быть родными костями тела арканы.
+          if (native / controls.length >= 0.8) {
+            rawClothSources.add(entry.source)
+            clothCapeTargets.add(target)
+          }
+        }
         const entries: VpkWriteEntry[] = []
         const frozenEntries = new Map<string, VpkWriteEntry>()
         const patchedSnapshots = new Map<string, Buffer>()
@@ -1202,7 +1233,8 @@ export class PackInstaller {
             // Item models under a stock wearable path are combined with the hero body: bake the
             // item's idle pose into the vertices and bind it to the hero's own bones as a static
             // mesh, exactly like the stock static wearables the combiner expects.
-            if (entry.bakeHostTarget !== target) {
+            // The arcana cape keeps its cloth simulation (rawClothSources) instead.
+            if (entry.bakeHostTarget !== target && !rawClothSources.has(entry.source)) {
               const heroSource = planned.get(entry.bakeHostTarget)?.source ?? entry.bakeHostTarget
               const hostModel = modelBytes(heroSource)
               try {
@@ -1235,6 +1267,9 @@ export class PackInstaller {
             // path: copy their extra bones/tracks into the hero body.
             const donors: Buffer[] = []
             for (const source of entry.overlayAnimations) {
+              // Сырой плащ приносит свои кости сам (как в оригинальной игре); не дублируем их
+              // в скелете тела через overlay.
+              if (rawClothSources.has(source)) continue
               try {
                 const model = archive.read(source)
                 if (model) donors.push(model)
