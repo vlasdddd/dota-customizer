@@ -11,7 +11,7 @@ import { particleFacts, type ParticleFacts } from '../game/particle-classify'
 import { modelAttachmentBones, modelBoneNames, withAttachments } from '../game/model-attachments'
 import { mergedModel } from '../game/model-merge'
 import { withBodygroups, withoutMeshes } from '../game/model-bodygroups'
-import { clothControlBones, hasCloth, withoutCloth } from '../game/model-cloth'
+import { withoutCloth } from '../game/model-cloth'
 import { withSkin } from '../game/model-skin'
 import { bakeIdlePose } from '../game/model-idle-pose'
 import { modernStaticWearableForHost, prepareModernWearableCodec, staticWearableForHost } from '../game/model-static-wearable'
@@ -1041,30 +1041,6 @@ export class PackInstaller {
           if (!modelBytesCache.has(p)) modelBytesCache.set(p, archive.has(p) ? archive.read(p) : null)
           return modelBytesCache.get(p) ?? null
         }
-        /**
-         * Whether a cloth simulation of a wearable can stay in the written model as is.
-         * Static baking removes PHYS and the item's skeleton, so a cloth cape (Windranger's
-         * Cape of the Rising Gale) freezes on the hero. A raw wearable keeps its cloth when every
-         * FE control bone is present on the hero body (or is added to it from overlayAnimated
-         * wearables), so the game's combiner drives the cape's fabric like the real item does.
-         */
-        const keepsClothOnHost = (target: string, entry: PlannedEntry, bytes: Buffer): boolean => {
-          // Only stock hero wearable paths are combined with the hero body; refits written at
-          // their own item paths keep the previous handling.
-          if (!target.startsWith('models/heroes/')) return false
-          if (entry.stripCloth || !entry.bakeHostTarget || !hasCloth(bytes)) return false
-          const controls = clothControlBones(bytes)
-          if (controls.length === 0) return false
-          const hostSource = planned.get(entry.bakeHostTarget)?.source ?? entry.bakeHostTarget
-          const hostModel = modelBytes(hostSource)
-          if (!hostModel) return false
-          const available = modelBoneNames(hostModel)
-          for (const donor of planned.get(entry.bakeHostTarget)?.overlayAnimations || []) {
-            const donorModel = modelBytes(donor)
-            if (donorModel) for (const bone of modelBoneNames(donorModel)) available.add(bone)
-          }
-          return controls.every((bone) => available.has(bone))
-        }
         const attachmentsOf = (p: string): Map<string, string[]> => {
           if (!attachmentCache.has(p)) attachmentCache.set(p, modelAttachmentBones(modelBytes(p)))
           return attachmentCache.get(p)!
@@ -1226,9 +1202,7 @@ export class PackInstaller {
             // Item models under a stock wearable path are combined with the hero body: bake the
             // item's idle pose into the vertices and bind it to the hero's own bones as a static
             // mesh, exactly like the stock static wearables the combiner expects.
-            // A wearable with cloth simulation (arcana cape) is left raw: static baking removes
-            // PHYS and its bones, and the cape stops moving in game.
-            if (entry.bakeHostTarget !== target && !keepsClothOnHost(target, entry, bytes)) {
+            if (entry.bakeHostTarget !== target) {
               const heroSource = planned.get(entry.bakeHostTarget)?.source ?? entry.bakeHostTarget
               const hostModel = modelBytes(heroSource)
               try {

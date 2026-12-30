@@ -775,19 +775,56 @@ export function planPack(configs: PackConfig[], data: CatalogData, archive: VpkA
   }
 
   // Конфликты: один и тот же стоковый путь заменяется разными источниками.
-  const byTarget = new Map<string, Array<{ source: string; config: ConfigPlan }>>()
+  const byTarget = new Map<string, Array<{ source: string; config: ConfigPlan; op: SupportOperation }>>()
   for (const plan of plans) {
     if (plan.status === 'unsupported') continue
     for (const op of plan.operations) {
       const list = byTarget.get(op.target) || []
-      list.push({ source: op.source, config: plan })
+      list.push({ source: op.source, config: plan, op })
       byTarget.set(op.target, list)
     }
+  }
+  // Замена частицы способности в папке её героя (particles/units/heroes/hero_windrunner/...)
+  // принадлежит конфигурации этого героя. Другой герой (например, Rubick, крадущий Powershot)
+  // может заменять тот же путь — тогда приоритет у владельца способности, а второй вариант
+  // пропускается с предупреждением, чтобы обе конфигурации ставились в один пак.
+  const heroConfigForToken = (token: string, list: Array<{ config: ConfigPlan }>): ConfigPlan[] => {
+    const owners = new Set<ConfigPlan>()
+    for (const x of list) {
+      const plan = x.config
+      if (plan.config.category !== 'heroes') continue
+      const hero = data.heroes[plan.config.targetId]
+      if (!hero) continue
+      const key = (hero.key || '').toLowerCase().replace(/^npc_dota_hero_/, '')
+      const model = (hero.model || '').toLowerCase().split('/').pop()?.replace(/\.vmdl$/, '') || ''
+      const tokens = [hero.id.toLowerCase(), key, model].filter(Boolean)
+      if (tokens.includes(token)) owners.add(plan)
+    }
+    return [...owners]
   }
   const conflicts: Array<{ target: string; owners: string[] }> = []
   for (const [target, list] of byTarget) {
     const distinct = new Set(list.map((x) => x.source))
     if (distinct.size <= 1) continue
+    const ownerToken = /^particles\/units\/heroes\/hero_([a-z0-9_]+)\//i.exec(target)?.[1]?.toLowerCase() || ''
+    const heroOwners = ownerToken && list.every((x) => x.op.kind === 'particle') && list.some((x) => x.op.kind === 'particle')
+      ? heroConfigForToken(ownerToken, list)
+      : []
+    if (heroOwners.length === 1) {
+      const winner = heroOwners[0]
+      const winningOp = winner.operations.find((o) => o.target === target && o.kind === 'particle')
+      if (winningOp) {
+        for (const x of list) {
+          if (x.config === winner) continue
+          x.config.operations = x.config.operations.filter((o) => !(o.target === target && o.kind === 'particle' && o.source !== winningOp.source))
+          x.config.warnings.push(
+            `Частица ${target} не заменена: этот путь уже заменяет конфигурация «${winner.config.title}» (герой-владелец способности)`
+          )
+          if (x.config.status === 'ready') x.config.status = 'partial'
+        }
+        continue
+      }
+    }
     const owners = [...new Set(list.map((x) => x.config.config.title))]
     conflicts.push({ target, owners })
     for (const x of list) {
