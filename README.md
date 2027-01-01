@@ -6,7 +6,7 @@ Electron 45 · React 19 · TypeScript · Tailwind CSS 4 · SQLite.
 
 ## Скачать
 
-**[Скачать Dota-Customizer-Setup-0.1.12.exe для Windows (x64, ~119 МБ)](https://github.com/vlasdddd/dota-customizer/releases/download/v0.1.12/Dota-Customizer-Setup-0.1.12.exe)**
+**[Скачать Dota-Customizer-Setup-0.1.13.exe для Windows (x64, ~119 МБ)](https://github.com/vlasdddd/dota-customizer/releases/download/v0.1.13/Dota-Customizer-Setup-0.1.13.exe)**
 
 Все версии и описания изменений — в разделе [Releases](https://github.com/vlasdddd/dota-customizer/releases). Установщик без цифровой подписи, поэтому Windows SmartScreen может предупредить: «Подробнее» → «Выполнить в любом случае».
 

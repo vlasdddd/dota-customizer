@@ -14,6 +14,7 @@
  */
 import { MeshoptDecoder } from 'meshoptimizer';
 import { readKv3, numberOf, setNumber, type Kv3Block, type Kv3Node } from './kv3';
+import { detached } from './kv3-nodes';
 import { writeKv3 } from './kv3-write';
 import { resourceBlock, resourceBlocks } from './resource';
 
@@ -260,5 +261,105 @@ export function withSurfaceHitboxes(model: Buffer, names: string[] = [SURFACE_SE
     return flagged(out, boxes);
   } catch {
     return null;
+  }
+}
+
+function rootBoneName(model: Buffer): string {
+  try {
+    const kv = readKv3(resourceBlock(model, 'DATA').data);
+    const sk = member(kv.root, 'm_modelSkeleton');
+    const names = items(member(sk, 'm_boneName')).map(text);
+    const parents = items(member(sk, 'm_nParent')).map((n) => Math.trunc(num(kv, n)));
+    for (let i = 0; i < names.length; i++) {
+      if ((parents[i] ?? -1) < 0 && names[i]) return names[i];
+    }
+    return names.find(Boolean) || '';
+  } catch {
+    return '';
+  }
+}
+
+function hasHitboxSets(model: Buffer): boolean {
+  const count = resourceBlocks(model).filter((b) => b.name === 'MDAT').length;
+  for (let i = 0; i < count; i++) {
+    try {
+      if (items(member(readKv3(resourceBlock(model, 'MDAT', i).data).root, 'm_hitboxsets')).length > 0) return true;
+    } catch { /* skip unreadable block */ }
+  }
+  return false;
+}
+
+function stockHitboxSets(stock: Buffer): { kv: Kv3Block; sets: Kv3Node[] } | null {
+  const count = resourceBlocks(stock).filter((b) => b.name === 'MDAT').length;
+  for (let i = 0; i < count; i++) {
+    try {
+      const kv = readKv3(resourceBlock(stock, 'MDAT', i).data);
+      const sets = items(member(kv.root, 'm_hitboxsets'));
+      if (sets.length > 0) return { kv, sets };
+    } catch { /* skip unreadable block */ }
+  }
+  return null;
+}
+
+/**
+ * Copies the stock model's hitbox sets (default, select_low, select_high, hands, head…) into a
+ * replacement body model that ships without any. Io's arcana body "Benevolent Companion"
+ * (io_ti7.vmdl) has an empty m_hitboxsets, so in a match Io cannot be clicked or targeted;
+ * rebinding the stock boxes to the replacement's root bone restores mouse selection and attacks.
+ */
+export function withStockHitboxes(model: Buffer, stock: Buffer): Buffer {
+  try {
+    if (hasHitboxSets(model)) return model;
+    const source = stockHitboxSets(stock);
+    if (!source) return model;
+    const root = rootBoneName(model);
+    if (!root) return model;
+    const rebuildSets = (): Kv3Node[] => source.sets.map((setNode) => {
+      const set = detached(source.kv, setNode);
+      if (set.kind !== 'object') return set;
+      const value = member(set, 'value');
+      if (value?.kind !== 'object') return set;
+      const boxes = items(member(value, 'm_HitBoxes')).map((box, index) => {
+        if (box.kind !== 'object') return box;
+        const copy = detached(source.kv, box);
+        if (copy.kind !== 'object') return copy;
+        copy.members.set('m_sBoneName', word(root));
+        copy.members.set('m_nBoneNameHash', uint(nameHash(root)));
+        copy.members.set('m_nHitBoxIndex', int(index));
+        return copy;
+      });
+      value.members.set('m_HitBoxes', { kind: 'array', items: boxes, element: { type: 9 } });
+      return set;
+    });
+    let out = model;
+    const mdatCount = resourceBlocks(model).filter((b) => b.name === 'MDAT').length;
+    for (let i = 0; i < mdatCount; i++) {
+      try {
+        const block = resourceBlock(out, 'MDAT', i);
+        const kv = readKv3(block.data);
+        if (kv.root.kind !== 'object') continue;
+        kv.root.members.set('m_hitboxsets', { kind: 'array', items: rebuildSets(), element: { type: 9 } });
+        out = block.replace(writeKv3(kv));
+      } catch { /* skip unreadable block */ }
+    }
+    try {
+      const block = resourceBlock(out, 'DATA');
+      const kv = readKv3(block.data);
+      const sk = member(kv.root, 'm_modelSkeleton');
+      const names = items(member(sk, 'm_boneName')).map(text);
+      const flags = items(member(sk, 'm_nFlag'));
+      let changed = false;
+      names.forEach((name, i) => {
+        if (name.toLowerCase() !== root.toLowerCase()) return;
+        const flag = flags[i];
+        if (flag?.kind !== 'number') return;
+        const old = num(kv, flag);
+        if ((old & HITBOX_BONE) === 0 && setNumber(kv, flag, old | HITBOX_BONE)) changed = true;
+      });
+      if (changed) out = block.replace(kv.encode());
+    } catch { /* hitbox flag is optional */ }
+    return out;
+  } catch {
+    return model;
   }
 }

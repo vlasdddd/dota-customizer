@@ -6,7 +6,7 @@ import type { CatalogService } from '../catalog/service'
 import { dotaIsRunning, listModPaks, MOD_FOLDERS } from '../game/detect'
 import { buildVpk, verifyVpkBuffer, VpkArchive, type VpkWriteEntry } from '../game/vpk'
 import { addParticleChildren, withParticles } from '../game/model-particles'
-import { withSurfaceHitboxes } from '../game/model-hitboxes'
+import { withStockHitboxes, withSurfaceHitboxes } from '../game/model-hitboxes'
 import { particleFacts, type ParticleFacts } from '../game/particle-classify'
 import { modelAttachmentBones, modelBoneNames, withAttachments } from '../game/model-attachments'
 import { mergedModel } from '../game/model-merge'
@@ -1203,6 +1203,14 @@ export class PackInstaller {
             clothCapeTargets.add(target)
           }
         }
+        // Стоковые модели тел героев: если модель-замена (например, аркана Io «Benevolent
+        // Companion») идёт без хитбоксов, копируем их из стоковой модели — иначе героя нельзя
+        // выбрать мышью и атаковать в матче.
+        const heroBodyPaths = new Set<string>()
+        for (const hero of Object.values(data.heroes)) {
+          const bodyPath = compiledPathFor(hero.model)
+          if (bodyPath && archive.has(bodyPath)) heroBodyPaths.add(bodyPath)
+        }
         const entries: VpkWriteEntry[] = []
         const frozenEntries = new Map<string, VpkWriteEntry>()
         const patchedSnapshots = new Map<string, Buffer>()
@@ -1422,6 +1430,12 @@ export class PackInstaller {
                 }
               }
             } catch { /* snapshot that cannot be rewritten stays as it is */ }
+          }
+          if (entry.kind === 'model' && heroBodyPaths.has(target)) {
+            try {
+              const stockModel = archive.read(target)
+              if (stockModel) bytes = withStockHitboxes(bytes, stockModel)
+            } catch { /* хитбоксы замены остаются как есть */ }
           }
           entries.push({ path: target, data: bytes })
         }
