@@ -1725,3 +1725,52 @@ export function copyIdlePoseFromDonor(target: Buffer, donor: Buffer, host: Buffe
     return target
   }
 }
+
+/**
+ * Bind-pose world positions of a model's skeleton bones (lowercased name → [x, y, z]). Uses the
+ * AGRP bind pose when the model has one, otherwise the DATA skeleton rest transforms. Snapshots
+ * store points in this bind space, so comparing them against two models shows which one they were
+ * authored on.
+ */
+export function modelBindBonePositions(model: Buffer | null): Map<string, number[]> {
+  const out = new Map<string, number[]>()
+  if (!model) return out
+  const agrp = readAgrp(model)
+  if (agrp && agrp.length > 0) {
+    const world = agrpWorld(agrp)
+    agrp.forEach((b, i) => {
+      if (b.lower && !out.has(b.lower)) out.set(b.lower, [world[i][3], world[i][7], world[i][11]])
+    })
+    return out
+  }
+  try {
+    const kv = readKv3(resourceBlock(model, 'DATA').data)
+    const sk = get(kv.root, 'm_modelSkeleton')
+    const names = list(get(sk, 'm_boneName')).map(text)
+    if (names.length === 0) return out
+    const parents = list(get(sk, 'm_nParent')).map((n) => Math.trunc(int(kv, n)))
+    const positions = list(get(sk, 'm_bonePosParent')).map((n) => list(n).map((x) => int(kv, x)))
+    const rotations = list(get(sk, 'm_boneRotParent')).map((n) => list(n).map((x) => int(kv, x)))
+    const scales = list(get(sk, 'm_boneScaleParent')).map((n) => (n?.kind === 'number' ? int(kv, n) : 1))
+    const world: Array<Mat | undefined> = new Array(names.length)
+    const at = (i: number, visiting: Set<number>): Mat => {
+      const cached = world[i]
+      if (cached) return cached
+      if (visiting.has(i)) return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+      visiting.add(i)
+      const local = localMatrix(positions[i] ?? [0, 0, 0], rotations[i] ?? [0, 0, 0, 1], scales[i] ?? 1)
+      const p = parents[i]
+      const m = Number.isInteger(p) && p >= 0 && p < names.length ? mulMat(at(p, visiting), local) : local
+      visiting.delete(i)
+      world[i] = m
+      return m
+    }
+    names.forEach((name, i) => {
+      const lower = name.toLowerCase()
+      if (!lower || out.has(lower)) return
+      const w = at(i, new Set())
+      out.set(lower, [w[3], w[7], w[11]])
+    })
+  } catch { /* unreadable skeleton */ }
+  return out
+}

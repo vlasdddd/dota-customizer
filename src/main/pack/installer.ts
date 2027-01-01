@@ -14,9 +14,9 @@ import { withBodygroups, withoutMeshes } from '../game/model-bodygroups'
 import { clothControlBones, hasCloth, withoutCloth } from '../game/model-cloth'
 import { withSkin } from '../game/model-skin'
 import { bakeIdlePose } from '../game/model-idle-pose'
-import { modernStaticWearableForHost, prepareModernWearableCodec, staticWearableForHost, withAgrpFromDataSkeleton } from '../game/model-static-wearable'
+import { modelBindBonePositions, modernStaticWearableForHost, prepareModernWearableCodec, staticWearableForHost, withAgrpFromDataSkeleton } from '../game/model-static-wearable'
 import { withWearableSkeletons } from '../game/model-wearable-animation'
-import { modelBoneNameMap, remapSnapshotBones } from '../game/model-snapshot-bones'
+import { bindMoveBetween, modelBoneNameMap, movedSnapshot, remapSnapshotBones, snapshotBindFit, snapshotSkinPoints, type BindMove, type SnapshotSkinPoint } from '../game/model-snapshot-bones'
 import { displacedSequenceNames, numberedAs, withMotionOf } from '../game/model-sequences'
 import { compiledPathFor } from '../catalog/build'
 import { asModel } from '../game/model-anim'
@@ -1041,6 +1041,19 @@ export class PackInstaller {
         const modelBytesCache = new Map<string, Buffer | null>()
         const attachmentCache = new Map<string, Map<string, string[]>>()
         const boneCache = new Map<string, Set<string>>()
+        const snapshotPointsCache = new Map<string, SnapshotSkinPoint[]>()
+        const bindPositionsCache = new Map<string, Map<string, number[]>>()
+        const snapshotPointsOf = (p: string): SnapshotSkinPoint[] => {
+          if (!snapshotPointsCache.has(p)) {
+            const bytes = archive.has(p) ? archive.read(p) : null
+            snapshotPointsCache.set(p, bytes ? snapshotSkinPoints(bytes) : [])
+          }
+          return snapshotPointsCache.get(p) ?? []
+        }
+        const bindPositionsOf = (p: string): Map<string, number[]> => {
+          if (!bindPositionsCache.has(p)) bindPositionsCache.set(p, modelBindBonePositions(modelBytes(p)))
+          return bindPositionsCache.get(p) ?? new Map()
+        }
         const modelBytes = (p: string): Buffer | null => {
           if (!modelBytesCache.has(p)) modelBytesCache.set(p, archive.has(p) ? archive.read(p) : null)
           return modelBytesCache.get(p) ?? null
@@ -1067,11 +1080,49 @@ export class PackInstaller {
          * - Everything else stays on the wearable model itself, where its preview configuration and
          *   attachments were authored (e.g. Magus Accord's attach_hand_l / attach_hand_r).
          */
-        const chooseHost = (facts: ParticleFacts, itemSource: string, heroSource: string): 'item' | 'hero' => {
+        // Snapshots whose points were authored in the item's bind pose while the effect is played
+        // on the hero body (in a match the item model is sewn into the body): moved into the hero
+        // bind pose when the final models are written.
+        const snapshotMoves = new Map<string, { itemModel: string; hostTarget: string; move: BindMove }>()
+        const chooseHost = (facts: ParticleFacts, itemSource: string, heroSource: string, heroTarget?: string): 'item' | 'hero' => {
           if (!facts.snapshot) return 'item'
           // C_OP_SnapshotSkinToBones без привязки к костям — эффект на самой вещи (самоцветы
           // вроде Frostbloom, ambient-эффекты предметов), а не на теле героя.
           if (facts.snapshotBones.size === 0 && facts.attachments.size === 0 && !facts.selfWithWearables) return 'item'
+          // Точки .vsnap лежат в bind-пространстве модели, с которой снят снимок, а игра скинит их
+          // костями модели-хоста. Если bind-позы предмета и тела героя различаются (современные
+          // предметы с повёрнутым корнем), снимок переносится в bind-позу тела героя.
+          if (itemSource !== heroSource && facts.snapshots.size > 0) {
+            const points = [...facts.snapshots].flatMap((snap) => snapshotPointsOf(snap))
+            if (points.length > 0) {
+              const itemPlaces = bindPositionsOf(itemSource)
+              const heroPlaces = bindPositionsOf(heroSource)
+              const fitItem = snapshotBindFit(points, itemPlaces)
+              const fitHero = snapshotBindFit(points, heroPlaces)
+              if (fitItem !== null && fitHero === null) return 'item'
+              if (fitHero !== null && fitItem === null) return 'hero'
+              if (fitItem !== null && fitHero !== null) {
+                const margin = Math.max(12, 0.25 * Math.max(fitItem, fitHero))
+                if (fitItem + margin < fitHero) {
+                  // Снимок снят с самого предмета (его точки ближе к bind-позе предмета). В матче
+                  // модель предмета вшивается в тело героя и скелет предмета не сохраняется, поэтому
+                  // эффект вешается на тело героя, а снимок переносится в bind-позу тела.
+                  const move = bindMoveBetween(itemPlaces, heroPlaces)
+                  const shared = points.every((p) => p.bones.length === 0 || p.bones.every((b) => itemPlaces.has(b.name) && heroPlaces.has(b.name)))
+                  if (move && shared) {
+                    for (const snap of facts.snapshots) {
+                      if (!snapshotMoves.has(snap) && snapshotPointsOf(snap).length > 0) {
+                        snapshotMoves.set(snap, { itemModel: itemSource, hostTarget: heroTarget ?? heroSource, move })
+                      }
+                    }
+                    return 'hero'
+                  }
+                } else if (fitHero + margin < fitItem) {
+                  return 'hero'
+                }
+              }
+            }
+          }
           const itemBones = bonesOf(itemSource)
           const heroBones = bonesOf(heroSource)
           let itemCover = 0
@@ -1120,7 +1171,7 @@ export class PackInstaller {
               }
               continue
             }
-            const host = heroTarget && heroSource && archive.has(heroTarget) ? chooseHost(facts, itemSource, heroSource) : 'item'
+            const host = heroTarget && heroSource && archive.has(heroTarget) ? chooseHost(facts, itemSource, heroSource, heroTarget) : 'item'
             if (host === 'hero' && heroTarget && heroSource) {
               const heroEntry = ensurePlanned(heroTarget, heroTarget, 'model')
               if (!heroEntry.inject.includes(particle)) heroEntry.inject.push(particle)
@@ -1439,6 +1490,30 @@ export class PackInstaller {
           }
           entries.push({ path: target, data: bytes })
         }
+        // Snapshots authored on an item whose effect now runs on the hero body: move their points
+        // into the hero's bind pose and rebase any item-only bones onto the hero skeleton, so the
+        // combined model skins them where the item was drawn instead of offset from the body.
+        const movedSnapshotEntries = new Map<string, Buffer>()
+        for (const [snapshotPath, pending] of snapshotMoves) {
+          try {
+            const original = archive.read(snapshotPath)
+            if (!original) continue
+            const moved = movedSnapshot(original, pending.move)
+            if (!moved) continue
+            let out = moved
+            const hostEntry = entries.find((e) => e.path.toLowerCase() === pending.hostTarget.toLowerCase())
+            if (hostEntry) {
+              try {
+                const available = modelBoneNameMap(hostEntry.data)
+                if (available.size > 0) {
+                  const remapped = remapSnapshotBones(moved, archive.read(pending.itemModel), available)
+                  if (remapped) out = remapped
+                }
+              } catch { /* keep the moved bones when they cannot be rebound */ }
+            }
+            movedSnapshotEntries.set(snapshotPath, out)
+          } catch { /* a snapshot that cannot be rewritten stays as it was */ }
+        }
         const frozenPaths = new Set([...frozenEntries.values()].map((e) => e.path.toLowerCase()))
         const finalEntries = entries.filter((e) => !frozenPaths.has(e.path.toLowerCase()))
         for (const frozen of frozenEntries.values()) finalEntries.push(frozen)
@@ -1448,6 +1523,11 @@ export class PackInstaller {
           if (!entries.some((e) => e.path.toLowerCase() === snapshotPath.toLowerCase())) {
             entries.push({ path: snapshotPath, data })
           }
+        }
+        for (const [snapshotPath, data] of movedSnapshotEntries) {
+          const existing = entries.find((e) => e.path.toLowerCase() === snapshotPath.toLowerCase())
+          if (existing) existing.data = data
+          else entries.push({ path: snapshotPath, data })
         }
         if (pudgeHookOnly) {
           // The hero's weapon slot file carries hook + bracer for the combined body model. Every
